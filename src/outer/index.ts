@@ -96,7 +96,7 @@ function textGroup(b: TextRingBand, r: number, ctx: OuterContext): { g: Group; h
     size,
     angle: 0,
     font: b.font,
-    fill: ctx.ink,
+    fill: b.color ?? ctx.ink,
     arc: { r: baseline, centerDeg: -90, inward: b.inward, repeat: b.repeat, separator: b.separator },
   };
   return { g: { prims: [prim], anchors: [] }, height: 1.5 * size };

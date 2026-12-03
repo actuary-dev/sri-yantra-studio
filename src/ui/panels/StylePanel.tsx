@@ -1,6 +1,7 @@
 /** STYLE: finished size, material look (ink + paper), triangle colours. */
 import { PAPERS } from '../../presets';
 import { updateDesign as update } from '../store';
+import { chooseTool } from '../runtime';
 import { useT, type TKey } from '../i18n';
 import type { PanelProps } from '../Editor';
 import { Group, Row, Block, Chips } from '../components/List';
@@ -31,6 +32,16 @@ export function StylePanel({ design }: PanelProps) {
 
   return (
     <>
+      <button type="button" className="lead-btn" onClick={() => chooseTool('paint', { panel: null, paintTarget: 'areas' })}>
+        <span className="lead-btn-icon">
+          <Icon name="bucket" size={24} />
+        </span>
+        <span className="row-text">
+          <span className="row-label">{t('style.eachPart')}</span>
+          <span className="row-sub">{t('style.eachPartSub')}</span>
+        </span>
+        <Icon name="chevronRight" size={18} className="row-chevron" />
+      </button>
       <Group title={t('style.size')} footer={t('style.sizeHint')}>
         <Block className="size-block">
           <div className="size-field">

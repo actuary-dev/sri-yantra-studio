@@ -3,9 +3,10 @@ import {
   moveTo, lineTo, appendBezierCurve, closePath, stroke, fill, fillAndStroke,
   setLineWidth, setLineJoin, setLineCap, LineJoinStyle, LineCapStyle,
   setStrokingRgbColor, setFillingRgbColor,
-  pushGraphicsState, popGraphicsState,
+  pushGraphicsState, popGraphicsState, clip, endPath,
 } from 'pdf-lib';
 import type { PathCmd } from '../core/types';
+import { mixColour } from '../core/paint';
 import { buildItems, circleAsPath, computePlacement } from './layout';
 import type { ExportOptions, Scene } from './types';
 
@@ -63,12 +64,38 @@ export async function sceneToPdf(scene: Scene, opts: ExportOptions): Promise<Uin
     const hasFill = !!it.fill, hasStroke = !!it.stroke && it.strokeMm > 0;
     if (!hasFill && !hasStroke) continue;
     ops.push(pushGraphicsState());
+    if (it.kind === 'path' && it.gradient) {
+      // a blend is drawn as many thin bands, clipped to the area (works in every viewer and printer)
+      const g = it.gradient, N = 64;
+      pathOps(it.d);
+      ops.push(clip(), endPath());
+      const paintBand = (k: number) => { const [r, gr, b] = parseColour(mixColour(g.to, g.from, k)); ops.push(setFillingRgbColor(r, gr, b)); };
+      if (g.type === 'linear') {
+        const dx = g.x2 - g.x1, dy = g.y2 - g.y1, L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L, far = 4 * L + 10;
+        for (let i = 0; i < N; i++) {
+          // every band reaches to the far end, so that no hairline shows between bands
+          const s = i === 0 ? -far : (L * i) / N;
+          const A = [g.x1 + ux * s - uy * far, g.y1 + uy * s + ux * far], B = [g.x1 + ux * s + uy * far, g.y1 + uy * s - ux * far];
+          const C = [B[0] + ux * far * 3, B[1] + uy * far * 3], D = [A[0] + ux * far * 3, A[1] + uy * far * 3];
+          paintBand((i + 0.5) / N);
+          ops.push(moveTo(X(A[0]), Y(A[1])), lineTo(X(B[0]), Y(B[1])), lineTo(X(C[0]), Y(C[1])), lineTo(X(D[0]), Y(D[1])), closePath(), fill());
+        }
+      } else {
+        for (let i = N; i >= 1; i--) {
+          paintBand((i - 0.5) / N);
+          pathOps(circleAsPath(g.cx, g.cy, i === N ? g.r * 2 : (g.r * i) / N));
+          ops.push(fill());
+        }
+      }
+      ops.push(popGraphicsState());
+      continue;
+    }
     if (hasFill) { const [r, g, b] = parseColour(it.fill); ops.push(setFillingRgbColor(r, g, b)); }
     if (hasStroke) {
       const [r, g, b] = parseColour(it.stroke);
       ops.push(setStrokingRgbColor(r, g, b), setLineWidth(r4(it.strokeMm * PT)),
         setLineJoin(it.miter ? LineJoinStyle.Miter : LineJoinStyle.Round),
-        setLineCap(it.miter ? LineCapStyle.Butt : LineCapStyle.Round));
+        setLineCap(it.miter || (it.kind === 'path' && it.butt) ? LineCapStyle.Butt : LineCapStyle.Round));
       if (it.miter) ops.push(PDFOperator.of(PDFOperatorNames.SetLineMiterLimit, [PDFNumber.of(10)]));
     }
     pathOps(it.kind === 'circle' ? circleAsPath(it.cx, it.cy, it.r) : it.d);

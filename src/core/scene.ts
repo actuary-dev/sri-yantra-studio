@@ -11,7 +11,8 @@ import { arcPath, crescentPath, freeLoops, symbolPath, validMerges } from './sha
 import { insetCorners, isTriangle, shapeCorners, triangleRows } from './shape';
 import { solveGeometry, TRI, TRI_NAMES, TRI_SANSKRIT, TRI_UP, type Solved } from './solver';
 import { trianglePoints } from './triangle';
-import type { Anchor, CentreFigure, Design, GeometryReport, LotusBand, PathCmd, Prim, Scene, SceneLine, TriangleInfo } from './types';
+import { applyPaint, cleanPaint, drawnRules } from './paint';
+import type { Anchor, CentreFigure, Design, DrawnLine, GeometryReport, LotusBand, PathCmd, Prim, Scene, SceneLine, TriangleInfo } from './types';
 import { buildBands } from '../outer';
 import { buildLabels, resolveText, type Shaper } from '../text';
 
@@ -103,6 +104,28 @@ export function checkGeometry(design: Pick<Design, 'geometry'>): GeometryReport 
   return makeReport(true, s, s ? buildFigure(s, design.geometry.flip) : null);
 }
 
+/** Every copy of a hand-drawn line: turned about the centre and, if asked, mirrored. */
+export function drawnCopies(l: DrawnLine): [Pt, Pt][] {
+  const out: [Pt, Pt][] = [];
+  const n = Math.max(1, Math.min(360, Math.round(l.repeat || 1)));
+  for (const flip of l.mirror ? [1, -1] : [1])
+    for (let i = 0; i < n; i++) {
+      const t = (i * 2 * Math.PI) / n, c = Math.cos(t), s = Math.sin(t);
+      const turn = (x: number, y: number): Pt => ({ x: x * flip * c - y * s, y: x * flip * s + y * c });
+      const a = turn(l.ax, l.ay), b = turn(l.bx, l.by);
+      // a line that lies on its own mirror image is drawn once
+      const same = out.some(([p, q]) =>
+        (Math.hypot(p.x - a.x, p.y - a.y) < 1e-7 && Math.hypot(q.x - b.x, q.y - b.y) < 1e-7) || (Math.hypot(p.x - b.x, p.y - b.y) < 1e-7 && Math.hypot(q.x - a.x, q.y - a.y) < 1e-7));
+      if (!same) out.push([a, b]);
+    }
+  return out;
+}
+
+/** Lines that can be drawn (a saved file may contain anything). */
+export function drawnLines(design: Pick<Design, 'lines'>): DrawnLine[] {
+  return (Array.isArray(design.lines) ? design.lines : []).filter((l) => l && [l.ax, l.ay, l.bx, l.by].every(Number.isFinite) && Math.hypot(l.ax - l.bx, l.ay - l.by) > 1e-6);
+}
+
 export function buildScene(design: Design, shaper?: Shaper): Scene {
   const ink = design.style.ink;
   const paper = design.style.paper;
@@ -133,6 +156,8 @@ export function buildScene(design: Design, shaper?: Shaper): Scene {
     else if (f.type === 'shape') for (const q of shapeCorners(f)) extent = Math.max(extent, Math.hypot(q.x, q.y) * 1.01);
     else if (f.type === 'grid') { const g = gridLayout(f); extent = Math.max(extent, Math.hypot(g.width, g.height) / 2); }
   }
+  const drawn = drawnLines(design);
+  for (const l of drawn) extent = Math.max(extent, Math.hypot(l.ax, l.ay) * 1.01, Math.hypot(l.bx, l.by) * 1.01);
   const unitMm = design.sizeMm / (2 * extent);
   const mm = (v: number) => v / unitMm; // mm → scene units
 
@@ -304,14 +329,22 @@ export function buildScene(design: Design, shaper?: Shaper): Scene {
           const spanC = block ? block.cols : 1, spanR = block ? block.rows : 1;
           const glyphs = Math.max(1, [...text].length);
           const size = Math.min(mm(f.textSizeMm) * (block ? Math.min(spanC, spanR) : 1), (g.cell * spanC * 0.8) / Math.max(1.1, glyphs * 0.62), g.cell * spanR * 0.7);
+          const look = f.cellStyles?.[r * g.cols + c];
           gridText.push({
             kind: 'text', layer: 'text', id: `grid:${f.id}:${r}:${c}`, text,
-            x: g.x0 + (c + spanC / 2) * g.cell, y: g.y0 + (r + spanR / 2) * g.cell, size, angle: 0,
-            font: design.text.font, fill: design.text.color ?? ink,
+            x: g.x0 + (c + spanC / 2) * g.cell, y: g.y0 + (r + spanR / 2) * g.cell, size: look?.sizeMm ? mm(look.sizeMm) : size, angle: 0,
+            font: look?.font ?? design.text.font, fill: look?.color ?? design.text.color ?? ink, outlineMm: look?.outlineMm,
           });
         }
     }
   }
+
+  // -- single lines drawn by hand, over the figures
+  for (const l of drawn)
+    drawnCopies(l).forEach(([a, b], i) => {
+      prims.push({ kind: 'path', d: [['M', a.x, a.y], ['L', b.x, b.y]], layer: `line:${l.id}`, role: `line:${i}`, paint: { stroke: l.color ?? ink, strokeMm: l.lineMm, fill: null }, cap: 'round' });
+      segs.push({ a, b, owner: `line:${l.id}` });
+    });
 
   // -- bindu: at the heart of the Sri Yantra when there is one, otherwise the exact centre
   const bindu: Pt =
@@ -396,7 +429,9 @@ export function buildScene(design: Design, shaper?: Shaper): Scene {
   anchors.push(...figureAnchors, ...outer.anchors);
 
   const report = makeReport(!!sriSpec, solved, unitFig);
-  let scene: Scene = { prims, extent, unitMm, anchors, report, lines: segs, rounds, ink, paper };
+  const spec = cleanPaint(design.paint);
+  const painted = applyPaint(prims, { areas: spec.areas, lines: [...drawnRules(drawn), ...spec.lines] }, { unitMm, ink, paper });
+  let scene: Scene = { prims: painted === prims ? [...prims] : painted, extent, unitMm, anchors, report, lines: segs, rounds, linework: prims, ink, paper };
 
   if (design.text.visible) {
     scene.prims.push(...gridText);

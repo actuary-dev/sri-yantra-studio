@@ -27,7 +27,10 @@ export interface Insets {
 
 export interface CanvasProps {
   scene: Scene;
+  /** space to keep free when the whole drawing is fitted */
   insets: Insets;
+  /** what is really covered at the foot just now (a taller strip, the keyboard) */
+  cover?: number;
   showText?: boolean;
   /** drawn in scene coordinates; receives the current pixels per scene unit */
   overlay?: (pxPerUnit: number) => ReactNode;
@@ -36,10 +39,20 @@ export interface CanvasProps {
   /** return true to start dragging an object at this point instead of panning */
   dragTest?(x: number, y: number, pxPerUnit: number): boolean;
   onDrag?(x: number, y: number, pxPerUnit: number): void;
-  onDragEnd?(): void;
+  /** `cancelled`: a second finger came down, so the drag should be given up */
+  onDragEnd?(cancelled: boolean): void;
+  /** the pointer is over this place (null = left); also told when a finger first touches */
+  onHover?(p: { x: number; y: number; s: number } | null): void;
+  /** double tap fits the drawing; off while a tool needs quick taps */
+  doubleTapFit?: boolean;
+  cursor?: string;
+  /** bring this place into view when `key` changes */
+  reveal?: { x: number; y: number; key: string } | null;
   /** changing this re-fits the drawing (e.g. a different design was opened) */
   resetKey?: string;
-  /** extra floating controls placed next to the zoom button */
+  /** distance of the floating buttons from the bottom edge */
+  controlsBottom?: number;
+  /** floating buttons in the other corner */
   extraControls?: ReactNode;
 }
 
@@ -63,7 +76,9 @@ interface Gesture {
   moved: boolean;
 }
 
-export function Canvas({ scene, insets, showText = true, overlay, onTap, dragTest, onDrag, onDragEnd, resetKey, extraControls }: CanvasProps) {
+export function Canvas({
+  scene, insets, cover, showText = true, overlay, onTap, dragTest, onDrag, onDragEnd, onHover, doubleTapFit = true, cursor, reveal, resetKey, controlsBottom, extraControls,
+}: CanvasProps) {
   const t = useT();
   const wrapRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -74,6 +89,8 @@ export function Canvas({ scene, insets, showText = true, overlay, onTap, dragTes
   const userMoved = useRef(false);
   const raf = useRef(0);
   const anim = useRef(0);
+  /** where a slide in progress is heading */
+  const heading = useRef<View | null>(null);
   const commitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pts = useRef(new Map<number, { x: number; y: number }>());
   const gesture = useRef<Gesture | null>(null);
@@ -81,8 +98,8 @@ export function Canvas({ scene, insets, showText = true, overlay, onTap, dragTes
   const extent = scene.extent;
 
   // callbacks in refs so the native listeners never go stale
-  const cb = useRef({ onTap, dragTest, onDrag, onDragEnd });
-  cb.current = { onTap, dragTest, onDrag, onDragEnd };
+  const cb = useRef({ onTap, dragTest, onDrag, onDragEnd, onHover, doubleTapFit });
+  cb.current = { onTap, dragTest, onDrag, onDragEnd, onHover, doubleTapFit };
 
   /* ----------------------------------------------------------- size */
   useLayoutEffect(() => {
@@ -146,10 +163,12 @@ export function Canvas({ scene, insets, showText = true, overlay, onTap, dragTes
     (target: View) => {
       cancelAnimationFrame(anim.current);
       const from = live.current;
+      heading.current = null;
       if (!from || !committed.current || reducedMotion()) {
         commit(target);
         return;
       }
+      heading.current = target;
       const t0 = performance.now();
       const dur = 260;
       const step = (now: number) => {
@@ -159,7 +178,10 @@ export function Canvas({ scene, insets, showText = true, overlay, onTap, dragTes
         live.current = { s: ls, tx: from.tx + (target.tx - from.tx) * e, ty: from.ty + (target.ty - from.ty) * e };
         apply();
         if (u < 1) anim.current = requestAnimationFrame(step);
-        else commit(target);
+        else {
+          heading.current = null;
+          commit(target);
+        }
       };
       anim.current = requestAnimationFrame(step);
     },
@@ -186,6 +208,25 @@ export function Canvas({ scene, insets, showText = true, overlay, onTap, dragTes
     const v = fitView();
     if (v && committed.current) commit(v);
   }, [resetKey]); // only when the key changes
+
+  // slide the drawing so that a chosen place is not behind a bar or the keyboard
+  const revealKey = reveal?.key ?? null;
+  const covered = cover ?? bottom;
+  useEffect(() => {
+    const v = live.current;
+    if (!v || !size.w) return;
+    if (!reveal) {
+      // done: the drawing goes back to where it was
+      if (!userMoved.current) fit();
+      return;
+    }
+    const m = 48;
+    const px = reveal.x * v.s + v.tx, py = reveal.y * v.s + v.ty;
+    const x0 = left + m, x1 = Math.max(x0, size.w - right - m), y0 = top + m, y1 = Math.max(y0, size.h - covered - m);
+    const dx = px < x0 ? x0 - px : px > x1 ? x1 - px : 0, dy = py < y0 ? y0 - py : py > y1 ? y1 - py : 0;
+    if (dx || dy) animateTo({ s: v.s, tx: v.tx + dx, ty: v.ty + dy });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealKey, covered, top, size.w, size.h]);
 
   useEffect(
     () => () => {
@@ -243,11 +284,13 @@ export function Canvas({ scene, insets, showText = true, overlay, onTap, dragTes
     pts.current.set(e.pointerId, p);
     if (pts.current.size === 1) {
       const w = toWorld(p);
+      cb.current.onHover?.({ ...w, s: live.current.s });
       const drag = cb.current.dragTest?.(w.x, w.y, live.current.s) ?? false;
       gesture.current = { mode: drag ? 'drag' : 'pan', start: { ...live.current }, p0: p, d0: 0, m0: p, t0: performance.now(), moved: false };
     } else if (pts.current.size === 2) {
       const [a, b] = [...pts.current.values()];
-      if (gesture.current?.mode === 'drag') cb.current.onDragEnd?.();
+      if (gesture.current?.mode === 'drag') cb.current.onDragEnd?.(true);
+      cb.current.onHover?.(null);
       gesture.current = {
         mode: 'pinch',
         start: { ...live.current },
@@ -262,13 +305,18 @@ export function Canvas({ scene, insets, showText = true, overlay, onTap, dragTes
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const g = gesture.current;
+    if (!g && e.pointerType === 'mouse' && live.current && cb.current.onHover) cb.current.onHover({ ...toWorld(localPt(e)), s: live.current.s });
     if (!g || !pts.current.has(e.pointerId)) return;
     const p = localPt(e);
     pts.current.set(e.pointerId, p);
     if (g.mode === 'pan' || g.mode === 'drag') {
       const dx = p.x - g.p0.x, dy = p.y - g.p0.y;
-      if (!g.moved && Math.hypot(dx, dy) > TAP_SLOP) g.moved = true;
+      if (!g.moved && Math.hypot(dx, dy) > TAP_SLOP) {
+        g.moved = true;
+        if (g.mode === 'pan') cb.current.onHover?.(null);
+      }
       if (!g.moved) return;
+      heading.current = null;
       if (g.mode === 'drag') {
         const w = toWorld(p);
         cb.current.onDrag?.(w.x, w.y, live.current!.s);
@@ -309,9 +357,10 @@ export function Canvas({ scene, insets, showText = true, overlay, onTap, dragTes
     }
     if (pts.current.size > 0) return;
     gesture.current = null;
-    if (g.mode === 'drag' && g.moved) {
-      cb.current.onDragEnd?.();
-      return;
+    if (e.pointerType !== 'mouse') cb.current.onHover?.(null);
+    if (g.mode === 'drag') {
+      cb.current.onDragEnd?.(cancelled || !g.moved);
+      if (g.moved) return;
     }
     if (g.moved) {
       commitSoon();
@@ -321,13 +370,15 @@ export function Canvas({ scene, insets, showText = true, overlay, onTap, dragTes
     // a tap
     const now = performance.now();
     const lt = lastTap.current;
-    if (lt && now - lt.t < 320 && Math.hypot(lt.x - p.x, lt.y - p.y) < 30) {
+    if (cb.current.doubleTapFit && lt && now - lt.t < 320 && Math.hypot(lt.x - p.x, lt.y - p.y) < 30) {
       lastTap.current = null;
       fit();
       return;
     }
     lastTap.current = { t: now, x: p.x, y: p.y };
     const w = toWorld(p);
+    // the tap came while the drawing was still sliding into place: let it arrive
+    if (heading.current) animateTo(heading.current);
     cb.current.onTap?.(w.x, w.y, live.current!.s);
   };
 
@@ -382,6 +433,7 @@ export function Canvas({ scene, insets, showText = true, overlay, onTap, dragTes
       <div
         ref={wrapRef}
         className="canvas"
+        style={cursor ? { cursor } : undefined}
         tabIndex={0}
         role="application"
         aria-label={t('canvas.label')}
@@ -389,6 +441,7 @@ export function Canvas({ scene, insets, showText = true, overlay, onTap, dragTes
         onPointerMove={onPointerMove}
         onPointerUp={(e) => endPointer(e, false)}
         onPointerCancel={(e) => endPointer(e, true)}
+        onPointerLeave={() => cb.current.onHover?.(null)}
         onKeyDown={onKeyDown}
       >
         <div ref={stageRef} className="canvas-stage">
@@ -399,13 +452,17 @@ export function Canvas({ scene, insets, showText = true, overlay, onTap, dragTes
           )}
         </div>
       </div>
-      <div className="canvas-controls" style={{ bottom: bottom + 12, left: left + 12 }}>
-        {extraControls}
-        <button type="button" className="float-btn" onClick={fit} aria-label={t('canvas.fit')}>
+      <div className="canvas-controls" style={{ bottom: (controlsBottom ?? bottom) + 12, left: left + 12 }}>
+        <button type="button" className="float-btn float-btn--round" onClick={fit} aria-label={t('canvas.fit')} title={`${t('canvas.fit')} (${zoomPct}%)`}>
           <Icon name="fit" size={20} />
-          <span className="float-btn-text">{zoomPct === 100 ? t('canvas.fitShort') : `${zoomPct}%`}</span>
+          {zoomPct !== 100 && <span className="float-btn-badge">{zoomPct}%</span>}
         </button>
       </div>
+      {extraControls && (
+        <div className="canvas-controls canvas-controls--right" style={{ bottom: (controlsBottom ?? bottom) + 12, right: right + 12 }}>
+          {extraControls}
+        </div>
+      )}
     </div>
   );
 }

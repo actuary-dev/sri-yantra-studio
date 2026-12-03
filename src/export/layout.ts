@@ -1,8 +1,10 @@
-import type { PathCmd, Prim, Scene } from '../core/types';
+import type { Gradient, PathCmd, Prim, Scene } from '../core/types';
 import { circlePath } from '../core/path';
 import type { ExportOptions, Placement } from './types';
 
 export const HAIRLINE_MM = 0.05;
+/** how far a coloured area is grown under its outline */
+export const SEAL_MM = 0.12;
 
 export function computePlacement(scene: Scene, opts: ExportOptions): Placement {
   const side = 2 * scene.extent;
@@ -40,7 +42,7 @@ export interface StyleBits {
 }
 
 export type Item =
-  | ({ kind: 'path'; layer: string; d: PathCmd[]; evenodd: boolean; miter: boolean } & StyleBits)
+  | ({ kind: 'path'; layer: string; d: PathCmd[]; evenodd: boolean; miter: boolean; butt?: boolean; gradient?: Gradient } & StyleBits)
   | ({ kind: 'circle'; layer: string; cx: number; cy: number; r: number; miter: boolean } & StyleBits)
   | { kind: 'text'; layer: string; text: string; x: number; y: number; size: number; angle: number; fill: string; mirror: boolean };
 
@@ -62,6 +64,10 @@ export function buildItems(scene: Scene, opts: ExportOptions, pl: Placement = co
     });
   const widthMm = (mm: number) => (opts.hairline ? HAIRLINE_MM : (mm * k) / scene.unitMm);
   const col = (c: string | null) => (c && opts.lineOnly ? BLACK : c);
+  const mapGradient = (g: Gradient): Gradient =>
+    g.type === 'linear'
+      ? { ...g, x1: X(g.x1), y1: Y(g.y1), x2: X(g.x2), y2: Y(g.y2) }
+      : { ...g, cx: X(g.cx), cy: Y(g.cy), r: g.r * k };
   const out: Item[] = [];
   for (const p of filteredPrims(scene, opts)) {
     if (p.kind === 'text') {
@@ -69,8 +75,9 @@ export function buildItems(scene: Scene, opts: ExportOptions, pl: Placement = co
         // Non-zero winding, as TrueType intends: adjoining Devanagari glyphs overlap (headline joins,
         // matras), and even-odd would punch holes where they overlap. Counters are wound opposite,
         // so they stay open under non-zero too.
+        const ink = opts.lineOnly ? BLACK : p.fill;
         out.push({ kind: 'path', layer: p.layer, d: mapPath(p.outline), evenodd: false, miter: false,
-          stroke: null, strokeMm: 0, fill: opts.lineOnly ? BLACK : p.fill });
+          ...(p.outlineMm ? { stroke: ink, strokeMm: widthMm(p.outlineMm), fill: null } : { stroke: null, strokeMm: 0, fill: ink }) });
       } else if (!p.arc) {
         // native-text fallback only for straight text; text on a circle cannot be drawn without outlines
         out.push({ kind: 'text', layer: p.layer, text: p.text, x: X(p.x), y: Y(p.y), size: p.size * k,
@@ -84,8 +91,13 @@ export function buildItems(scene: Scene, opts: ExportOptions, pl: Placement = co
       strokeMm: hasStroke ? widthMm(p.paint.strokeMm) : 0,
       fill: col(p.paint.fill),
     };
-    const miter = p.layer === 'triangles' || p.layer === 'cells' || p.layer.startsWith('fig:');
-    if (p.kind === 'path') out.push({ kind: 'path', layer: p.layer, d: mapPath(p.d), evenodd: false, miter, ...st });
+    const cap = p.kind === 'path' ? p.cap : undefined;
+    const miter = cap !== 'round' && (p.layer === 'triangles' || p.layer === 'cells' || p.layer === 'paint' || p.layer.startsWith('fig:'));
+    if (p.kind === 'path') {
+      // touching coloured areas overlap by a hair, so that no gap shows between them
+      const seal = p.seal && !opts.lineOnly && st.fill && !p.gradient ? { stroke: st.fill, strokeMm: widthMm(SEAL_MM) } : {};
+      out.push({ kind: 'path', layer: p.layer, d: mapPath(p.d), evenodd: false, miter, ...(cap === 'butt' ? { butt: true } : {}), ...(p.gradient && !opts.lineOnly ? { gradient: mapGradient(p.gradient) } : {}), ...st, ...seal });
+    }
     else out.push({ kind: 'circle', layer: p.layer, cx: X(p.cx), cy: Y(p.cy), r: p.r * k, miter, ...st });
   }
   return out;

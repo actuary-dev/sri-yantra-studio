@@ -1,9 +1,9 @@
 /** TEXT: master switch, font, colour, label sets, your own text (custom labels). */
 import { useRef, useState } from 'react';
-import type { Band, CustomLabel, FontId, LabelOverride, LabelSet, Orient, CentreFigure } from '../../core/types';
+import type { Band, FontId, LabelOverride, LabelSet, Orient, CentreFigure } from '../../core/types';
 import { FONT_FILES, LABEL_KINDS, createLabelSet, type LabelKind } from '../../text';
 import { updateDesign as update } from '../store';
-import { setEditorUI, showToast, useEditorUI } from '../runtime';
+import { chooseTool, showToast, useEditorUI } from '../runtime';
 import { useLang, useT } from '../i18n';
 import type { PanelProps } from '../Editor';
 import { Group, Row, Block, ButtonRow } from '../components/List';
@@ -25,16 +25,6 @@ function updSet(id: string, fn: (s: LabelSet) => void, key?: string) {
       if (s) fn(s);
     },
     key ? { coalesceKey: `set:${id}:${key}` } : undefined,
-  );
-}
-
-function updCustom(id: string, fn: (c: CustomLabel) => void, key?: string) {
-  update(
-    (d) => {
-      const c = d.text.custom.find((x) => x.id === id);
-      if (c) fn(c);
-    },
-    key ? { coalesceKey: `custom:${id}:${key}` } : undefined,
   );
 }
 
@@ -170,6 +160,12 @@ function SetEditor({ set, anchorCount, unitMm, maxSize, onDelete }: { set: Label
       <Block>
         <SliderRow label={t('text.size')} value={set.sizeMm} min={0.5} max={maxSize} step={0.1} display={`${set.sizeMm.toFixed(1)} mm`} onChange={(v) => updSet(set.id, (s) => { s.sizeMm = v; }, 'size')} />
       </Block>
+      <Row label={t('text.colour')}>
+        <div className="inline-controls">
+          {set.color && <ColorWell value={set.color} label={t('text.colour')} onChange={(v) => updSet(set.id, (s) => { s.color = v; }, 'color')} />}
+          <Switch label={t('text.customColour')} checked={!!set.color} onChange={(on) => updSet(set.id, (s) => { if (on) s.color = '#b3261e'; else delete s.color; })} />
+        </div>
+      </Row>
       <Row label={t('text.fit')} sub={t('text.fitSub')}>
         <Switch label={t('text.fit')} checked={set.fit} onChange={(v) => updSet(set.id, (s) => { s.fit = v; })} />
       </Row>
@@ -379,13 +375,22 @@ export function TextPanel({ design, scene }: PanelProps) {
   const [openSet, setOpenSet] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [deletingSet, setDeletingSet] = useState<LabelSet | null>(null);
-  const selectedId = useEditorUI((s) => s.selectedCustomId);
+  const edit = useEditorUI((s) => s.textEdit);
+  const selectedId = edit?.kind === 'custom' ? edit.id : null;
   const fonts = Object.keys(FONT_FILES) as FontId[];
   const maxSize = Math.max(20, Math.round(design.sizeMm / 6));
   const groupCount = (g: string) => scene.anchors.filter((a) => a.group === g).length;
 
   return (
     <>
+      <button type="button" className="lead-btn" onClick={() => chooseTool('text', { panel: null })}>
+        <span className="lead-btn-icon deva" lang="sa">अ</span>
+        <span className="row-text">
+          <span className="row-label">{t('write.start')}</span>
+          <span className="row-sub">{t('write.startSub')}</span>
+        </span>
+        <Icon name="chevronRight" size={18} className="row-chevron" />
+      </button>
       <Group>
         <Row label={t('text.show')} sub={t('text.showSub')}>
           <Switch label={t('text.show')} checked={text.visible} onChange={(v) => update((d) => { d.text.visible = v; })} />
@@ -452,55 +457,23 @@ export function TextPanel({ design, scene }: PanelProps) {
         <ButtonRow accent icon={<Icon name="plus" />} label={t('text.addLabels')} onClick={() => setAdding(true)} />
       </Group>
 
-      <Group title={t('text.own')} footer={t('text.ownHint')}>
-        {text.custom.map((c) => {
-          const isOpen = selectedId === c.id;
-          return (
-            <div key={c.id} className={`band${isOpen ? ' is-open' : ''}`}>
-              <div className="row band-row">
-                <button type="button" className="band-toggle" aria-expanded={isOpen} onClick={() => setEditorUI({ selectedCustomId: isOpen ? null : c.id })}>
-                  <span className="row-text">
-                    <span className="row-label deva" lang="sa">
-                      {c.text || '—'}
-                    </span>
-                    <span className="row-sub">
-                      {c.sizeMm.toFixed(1)} mm{c.angleDeg ? ` · ${c.angleDeg}°` : ''}
-                    </span>
-                  </span>
-                  <Icon name="chevronDown" size={18} className="band-chevron" />
-                </button>
-              </div>
-              {isOpen && (
-                <div className="band-body">
-                  <Block>
-                    <SanskritInput value={c.text} label={t('place.text')} onChange={(v) => updCustom(c.id, (x) => { x.text = v; }, 'text')} />
-                  </Block>
-                  <Block>
-                    <SliderRow label={t('text.size')} value={c.sizeMm} min={0.5} max={maxSize} step={0.1} display={`${c.sizeMm.toFixed(1)} mm`} onChange={(v) => updCustom(c.id, (x) => { x.sizeMm = v; }, 'size')} />
-                  </Block>
-                  <Block>
-                    <SliderRow label={t('text.angle')} value={c.angleDeg} min={-180} max={180} step={1} numeric={{ digits: 0, suffix: '°' }} onChange={(v) => updCustom(c.id, (x) => { x.angleDeg = v; }, 'angle')} />
-                  </Block>
-                  <p className="row-hint">{t('text.dragHint')}</p>
-                  <div className="band-actions">
-                    <button
-                      type="button"
-                      className="pill-btn is-destructive"
-                      onClick={() => {
-                        update((d) => { d.text.custom = d.text.custom.filter((x) => x.id !== c.id); });
-                        setEditorUI({ selectedCustomId: null });
-                      }}
-                    >
-                      <Icon name="trash" size={18} /> {t('common.delete')}
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          );
-        })}
-        <ButtonRow accent icon={<Icon name="pin" />} label={t('text.addOwn')} onClick={() => setEditorUI({ placeMode: true, selectedCustomId: null })} />
-      </Group>
+      {text.custom.length > 0 && (
+        <Group title={t('text.own')}>
+          {text.custom.map((c) => (
+            <button key={c.id} type="button" className={`row row--button${selectedId === c.id ? ' is-accent' : ''}`} onClick={() => chooseTool('text', { panel: null, textEdit: { kind: 'custom', id: c.id } })}>
+              <span className="row-text">
+                <span className="row-label deva" lang="sa" style={c.color ? { color: c.color } : undefined}>
+                  {c.text || '—'}
+                </span>
+                <span className="row-sub">
+                  {c.sizeMm.toFixed(1)} mm{c.angleDeg ? ` · ${Math.round(c.angleDeg)}°` : ''}
+                </span>
+              </span>
+              <Icon name="pencil" size={18} className="row-chevron" />
+            </button>
+          ))}
+        </Group>
+      )}
 
       <AddLabelsSheet open={adding} onClose={() => setAdding(false)} bands={[...design.bands, ...centreRings(design)]} />
       <ActionSheet

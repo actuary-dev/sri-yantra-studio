@@ -13,8 +13,17 @@ engraving (DXF, SVG) and large-format printing (PDF, PNG).
   corners that stop just off a line or circle, with the gap in millimetres. Also symmetry,
   line directions, angle guide lines and a ruler that reads any length or angle on the drawing.
 * **Rings:** circles, lotus rings, bead rings, mantra rings, the bhupura with its gates.
-* **Text:** Sanskrit letters and numbers at every crossing, in every enclosed space, on
-  every petal, or anywhere you tap — each with its own size and angle. One button hides it all.
+* **Colour:** tap any small triangle, petal or other closed space to colour it alone, with
+  its left–right twin, or with every part that matches. Plain, fading, glowing, lined, meshed
+  or dotted fills; an inner border; nine colour families, or any colour. Lines can be styled
+  one piece, one side or one shape at a time: colour, thickness, dashes, hidden. All of it is
+  kept in every export, and patterns are real lines that an engraving machine can follow.
+* **Lines:** draw single lines anywhere, snapped to corners, crossings and exact angles, and
+  repeat or mirror them around the centre. They divide the spaces they cross.
+* **Text:** tap a space and type; Enter goes to the next space. Sanskrit letters and numbers
+  at every crossing, in every space, on every petal, or anywhere — each with its own size,
+  angle, colour and font. Latin letters can be turned into Sanskrit as you type. One button
+  hides it all.
 * **Languages:** English and हिन्दी (with Sanskrit terms for the figures).
 
 Live: https://actuary-dev.github.io/sri-yantra-studio/
@@ -59,7 +68,7 @@ See [docs/MATH.md](docs/MATH.md).
 
 | Folder         | What it holds                                                        |
 |----------------|----------------------------------------------------------------------|
-| `src/core`     | Sri Yantra solver, figures, free triangles, accuracy checks, scene builder |
+| `src/core`     | Sri Yantra solver, figures, free triangles, accuracy checks, areas and colouring, scene builder |
 | `src/outer`    | Circles, lotus rings, beads, mantra rings, bhupura gates             |
 | `src/text`     | Sanskrit label sets, HarfBuzz shaping to outlines, transliteration   |
 | `src/export`   | SVG, PDF, PNG, DXF writers at true millimetre size                   |

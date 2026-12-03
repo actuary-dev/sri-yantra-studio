@@ -2,24 +2,29 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { angleAt, lineDirection } from '../core';
 import type { Design, Scene } from '../core/types';
-import { newId } from '../presets';
 import { Canvas, type Insets } from './Canvas';
 import { studio, useStudio } from './store';
-import { editorUI, setEditorUI, showToast, useEditorUI, useShaper, type PanelId } from './runtime';
+import { chooseTool, editorUI, setBrush, setEditorUI, showToast, useEditorUI, useShaper, type PanelId } from './runtime';
 import { placeAnchors, safeBuildScene } from './sceneUtil';
 import { useT } from './i18n';
-import { useElementHeight, useMediaQuery } from './hooks';
+import { useElementHeight, useKeyboardInset, useMediaQuery } from './hooks';
 import { Icon, type IconName } from './components/Icon';
 import { Sheet } from './components/Sheet';
 import { Segmented } from './components/Segmented';
 import { PromptDialog } from './components/PromptDialog';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { SliderRow } from './components/SliderRow';
-import { SanskritInput } from './components/SanskritInput';
 import { CentrePanel } from './panels/CentrePanel';
 import { RingsPanel } from './panels/RingsPanel';
 import { TextPanel } from './panels/TextPanel';
 import { StylePanel } from './panels/StylePanel';
+import { PaintPanel } from './panels/PaintPanel';
+import { usePaintTool } from './PaintTool';
+import { useLineTool, deleteLine } from './LineTool';
+import { finishText, useTextTool } from './TextTool';
+import { pickTool, ToolDock } from './ToolDock';
+import { coloursInUse } from './paintOps';
+import { paletteOf } from './palettes';
+import { readText, targetKey } from './textOps';
 import { ExportSheet, loadExportModule } from './ExportSheet';
 import { HelpSheet } from './HelpSheet';
 import { ArrangeSheet, SelectionBar, useShapeTools } from './ShapeTools';
@@ -58,76 +63,9 @@ function PanelContent({ id, design, scene }: PanelProps & { id: PanelId }) {
         {id === 'rings' && <RingsPanel design={design} scene={scene} />}
         {id === 'text' && <TextPanel design={design} scene={scene} />}
         {id === 'style' && <StylePanel design={design} scene={scene} />}
+        {id === 'paint' && <PaintPanel design={design} scene={scene} />}
       </div>
     </ErrorBoundary>
-  );
-}
-
-/** Compact editor for a new piece of text after a place was tapped. */
-function PlaceEditor({ scene, bottomOffset, topReserve }: { scene: Scene; bottomOffset: number; topReserve: number }) {
-  const t = useT();
-  const pending = useEditorUI((s) => s.pending);
-  const design = useStudio((s) => s.design);
-  const defaultSize = design ? Math.max(3, Math.round(design.sizeMm * 0.02)) : 6;
-  const [text, setText] = useState('');
-  const [size, setSize] = useState(defaultSize);
-  const [angle, setAngle] = useState(0);
-  useEffect(() => {
-    if (pending) {
-      setText('');
-      setSize(defaultSize);
-      setAngle(0);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pending]);
-  const close = () => setEditorUI({ pending: null, panel: 'text' });
-  const add = () => {
-    if (!pending || !text.trim()) return;
-    const id = newId('t');
-    studio.getState().update((d) => {
-      d.text.visible = true;
-      d.text.custom.push({ id, text: text.trim(), x: pending.x, y: pending.y, sizeMm: size, angleDeg: angle });
-    });
-    setEditorUI({ pending: null, panel: 'text', selectedCustomId: id });
-  };
-  const maxSize = Math.max(20, Math.round((design?.sizeMm ?? 300) / 6));
-  return (
-    <Sheet
-      open={!!pending}
-      onClose={close}
-      label={t('place.title')}
-      title={t('place.title')}
-      detents={[0.5, 0.88]}
-      bottomOffset={bottomOffset}
-      topReserve={topReserve}
-      headerLeft={
-        <button type="button" className="text-btn" onClick={close}>
-          {t('common.cancel')}
-        </button>
-      }
-      headerRight={
-        <button type="button" className="text-btn is-strong" onClick={add} disabled={!text.trim()}>
-          {t('common.add')}
-        </button>
-      }
-    >
-      <div className="panel">
-        <div className="group">
-          <div className="group-body">
-            <div className="block">
-              <SanskritInput value={text} onChange={setText} label={t('place.text')} placeholder="ॐ" autoFocus />
-            </div>
-            <div className="block">
-              <SliderRow label={t('text.size')} value={size} min={1} max={maxSize} step={0.5} display={`${size.toFixed(1)} mm`} onChange={setSize} />
-            </div>
-            <div className="block">
-              <SliderRow label={t('text.angle')} value={angle} min={-180} max={180} step={1} numeric={{ digits: 0, suffix: '°' }} onChange={setAngle} />
-            </div>
-          </div>
-        </div>
-        <p className="group-footer">{scene.anchors.length ? t('place.hintAfter') : ''}</p>
-      </div>
-    </Sheet>
   );
 }
 
@@ -139,11 +77,10 @@ export function Editor() {
   const shaper = useShaper();
   const wide = useMediaQuery('(min-width: 900px)');
   const panel = useEditorUI((s) => s.panel);
-  const placeMode = useEditorUI((s) => s.placeMode);
+  const tool = useEditorUI((s) => s.tool);
+  const textEdit = useEditorUI((s) => s.textEdit);
   const drawId = useEditorUI((s) => s.drawFigureId);
   const measure = useEditorUI((s) => s.measure);
-  const pending = useEditorUI((s) => s.pending);
-  const selectedId = useEditorUI((s) => s.selectedCustomId);
   const exportOpen = useEditorUI((s) => s.exportOpen);
   const arrangeOpen = useEditorUI((s) => s.arrangeOpen);
   const selCount = useEditorUI((s) => s.sel.length);
@@ -155,6 +92,13 @@ export function Editor() {
   const topH = useElementHeight(topEl);
   const tabH = useElementHeight(tabEl);
   const [sheetH, setSheetH] = useState(0);
+  const [dockH, setDockH] = useState(0);
+  // the drawing is fitted above the strip as it first shows, so that it stays still when more rows open
+  const [fitDock, setFitDock] = useState({ key: '', h: 0 });
+  const onDockHeight = useCallback((h: number, key: string | null) => {
+    setDockH(h);
+    if (key !== null) setFitDock((f) => (f.key === key ? (h < f.h ? { key, h } : f) : { key, h }));
+  }, []);
 
   // the design that feeds the (expensive) scene lags behind fast slider drags
   const deferred = useDeferredValue(design);
@@ -164,8 +108,11 @@ export function Editor() {
   const scene = built.scene && built.scene.report.ok ? built.scene : lastGood.current ?? built.scene;
   const invalid = !!built.scene && !built.scene.report.ok;
 
-  const activePanel: PanelId | null = wide ? panel ?? 'shape' : panel;
-  const sheetOpen = !wide && panel !== null && !placeMode && !pending && !drawId && !measure && !arrangeOpen;
+  // the colour panel belongs to the colour tool
+  const wanted: PanelId | null = panel === 'paint' && tool !== 'paint' ? null : panel;
+  const activePanel: PanelId | null = wide ? wanted ?? 'shape' : wanted;
+  const sheetOpen = !wide && wanted !== null && !textEdit && !drawId && !measure && !arrangeOpen;
+  const keyboard = useKeyboardInset(!!textEdit);
 
   // warm up the export module in the background
   useEffect(() => {
@@ -173,7 +120,7 @@ export function Editor() {
     return () => clearTimeout(id);
   }, []);
 
-  useEffect(() => () => setEditorUI({ panel: null, placeMode: false, pending: null, selectedCustomId: null, drawFigureId: null, measure: null, exportOpen: false, helpOpen: false, sel: [], multi: false, arrangeOpen: false, preview: null }), []);
+  useEffect(() => () => chooseTool('select', { panel: null, exportOpen: false, helpOpen: false, sel: [], multi: false, arrangeOpen: false, preview: null }), []);
 
   // keyboard shortcuts: undo / redo, and working with the picked shapes
   useEffect(() => {
@@ -196,7 +143,24 @@ export function Editor() {
         else if (k === 'a') { done(); selectAllShapes(); }
         return;
       }
-      if (ui.exportOpen || ui.helpOpen || ui.pending) return;
+      if (ui.exportOpen || ui.helpOpen) return;
+      if (k === 'escape' && (ui.textEdit || ui.lineStart || ui.lineSel || ui.picking || ui.erasing)) {
+        done();
+        finishText();
+        setEditorUI({ lineStart: null, lineSel: null, picking: false, erasing: false });
+        return;
+      }
+      if (k === 'escape' && (ui.tool !== 'select' || ui.measure)) { done(); pickTool('select'); return; }
+      if (!e.altKey && !e.shiftKey) {
+        const hot = ({ v: 'select', b: 'paint', l: 'line', t: 'text', k: 'measure' } as const)[k as 'v'];
+        if (hot) { done(); pickTool(hot); return; }
+        if (ui.tool === 'paint' && /^[1-9]$/.test(k)) {
+          const c = paletteOf(studio.getState().settings.palette).colors[Number(k) - 1];
+          if (c) { done(); setBrush({ color: c }); }
+          return;
+        }
+      }
+      if (ui.tool === 'line' && ui.lineSel && (k === 'delete' || k === 'backspace')) { done(); deleteLine(ui.lineSel); return; }
       if (k === 'escape' && has) { done(); setEditorUI({ sel: [], multi: false, arrangeOpen: false, preview: null }); return; }
       if (!has) return;
       if (k === 'delete' || k === 'backspace') { done(); deleteSelection(); }
@@ -215,30 +179,22 @@ export function Editor() {
   }, [t]);
 
   const insets: Insets = useMemo(
-    () => ({ top: topH, right: 0, left: 0, bottom: wide ? 0 : tabH + (sheetOpen ? sheetH : 0) }),
-    [topH, tabH, sheetH, sheetOpen, wide],
+    () => ({ top: topH, right: 0, left: 0, bottom: (wide ? 0 : tabH + (sheetOpen ? sheetH : 0)) + (dockH ? fitDock.h + 20 : 0) }),
+    [topH, tabH, sheetH, sheetOpen, wide, dockH, fitDock.h],
   );
+  const cover = (keyboard || (wide ? 0 : tabH + (sheetOpen ? sheetH : 0))) + (dockH ? dockH + 20 : 0);
+  const dockBottom = keyboard || (wide ? 0 : tabH);
+  const inUse = useMemo(() => coloursInUse(design), [design]);
 
   const anchors = useMemo(() => (scene ? placeAnchors(scene.anchors) : []), [scene]);
-  const dragOffset = useRef({ x: 0, y: 0 });
-  const dragWhat = useRef<'label' | 'shape' | null>(null);
-  const toolsActive = !placeMode && !drawId && !pending;
+  const toolsActive = tool === 'select' && !drawId && !measure;
   const tools = useShapeTools({ design, scene, active: toolsActive });
+  const paint = usePaintTool({ design, scene, active: tool === 'paint' });
+  const line = useLineTool({ design, scene, active: tool === 'line' });
+  const text = useTextTool({ design, scene, active: tool === 'text', shaper });
+  const held = tool === 'line' ? line : tool === 'text' ? text : null;
 
   const unitMm = scene?.unitMm ?? 1;
-  const hitLabel = useCallback(
-    (x: number, y: number, s: number) => {
-      let best: { id: string; d: number } | null = null;
-      for (const c of design.text.custom) {
-        const r = Math.max((c.sizeMm / unitMm) * 0.8, 26 / s);
-        const d = Math.hypot(c.x - x, c.y - y);
-        if (d <= r && (!best || d < best.d)) best = { id: c.id, d };
-      }
-      return best?.id ?? null;
-    },
-    [design.text.custom, unitMm],
-  );
-
   const onTap = useCallback(
     (x: number, y: number, s: number) => {
       const ui = editorUI.getState();
@@ -278,80 +234,47 @@ export function Editor() {
         });
         return;
       }
-      if (ui.placeMode) {
-        let best: { a: (typeof anchors)[number]; d: number } | null = null;
-        for (const a of anchors) {
-          const d = Math.hypot(a.x - x, a.y - y);
-          if (!best || d < best.d) best = { a, d };
-        }
-        const snap = best && best.d <= 24 / s ? best.a : null;
-        setEditorUI({ placeMode: false, pending: snap ? { x: snap.x, y: snap.y, anchorId: snap.id } : { x, y, anchorId: null } });
-        return;
-      }
-      const textOpen = (wide ? ui.panel ?? 'shape' : ui.panel) === 'text';
-      if (textOpen) {
-        const lid = hitLabel(x, y, s);
-        setEditorUI({ selectedCustomId: lid });
-        if (lid) return;
-      }
-      tools.tapSelect(x, y, s);
+      if (ui.tool === 'paint') paint.onTap(x, y, s);
+      else if (ui.tool === 'line') line.onTap(x, y, s);
+      else if (ui.tool === 'text') text.onTap(x, y, s);
+      else tools.tapSelect(x, y, s);
     },
-    [anchors, hitLabel, wide, tools],
+    [anchors, tools, paint, line, text],
   );
 
+  const dragging = useRef<typeof held | typeof tools | null>(null);
   const dragTest = useCallback(
     (x: number, y: number, s: number) => {
-      dragWhat.current = null;
-      const id = editorUI.getState().selectedCustomId;
-      const c = id && hitLabel(x, y, s) === id ? design.text.custom.find((l) => l.id === id) : undefined;
-      if (c) {
-        dragOffset.current = { x: c.x - x, y: c.y - y };
-        dragWhat.current = 'label';
-        return true;
-      }
-      if (tools.dragTest(x, y, s)) {
-        dragWhat.current = 'shape';
-        return true;
-      }
-      return false;
+      const t0 = drawId || measure ? null : held ?? (tool === 'select' ? tools : null);
+      dragging.current = t0?.dragTest(x, y, s) ? t0 : null;
+      return !!dragging.current;
     },
-    [design.text.custom, hitLabel, tools],
+    [held, tool, tools, drawId, measure],
   );
+  const onDrag = useCallback((x: number, y: number, s: number) => (tool === 'line' ? line : tool === 'text' ? text : tools).onDrag(x, y, s), [tool, line, text, tools]);
+  const onDragEnd = useCallback(
+    (cancelled: boolean) => {
+      dragging.current = null;
+      if (tool === 'line') line.onDragEnd(cancelled);
+      else if (tool === 'text') text.onDragEnd();
+      else tools.onDragEnd();
+    },
+    [tool, line, text, tools],
+  );
+  const onHover = tool === 'paint' ? paint.onHover : tool === 'line' ? line.onHover : tool === 'text' ? text.onHover : undefined;
 
-  const onDrag = useCallback((x: number, y: number, s: number) => {
-    if (dragWhat.current === 'shape') {
-      tools.onDrag(x, y, s);
-      return;
-    }
-    const id = editorUI.getState().selectedCustomId;
-    if (!id) return;
-    const nx = x + dragOffset.current.x, ny = y + dragOffset.current.y;
-    studio.getState().update(
-      (d) => {
-        const c = d.text.custom.find((l) => l.id === id);
-        if (c) {
-          c.x = nx;
-          c.y = ny;
-        }
-      },
-      { coalesceKey: `drag:${id}` },
-    );
-  }, [tools]);
-  const onDragEnd = useCallback(() => {
-    if (dragWhat.current === 'shape') tools.onDragEnd();
-    dragWhat.current = null;
-  }, [tools]);
-
-  const selected = selectedId ? design.text.custom.find((c) => c.id === selectedId) : undefined;
   const drawFig = drawId ? (design.centre ?? []).find((f) => f.id === drawId) : undefined;
   const drawPoints = useMemo(() => (drawFig && drawFig.type === 'free' ? drawFig.points : []), [drawFig]);
   const overlay = useCallback(
     (s: number) => (
       <g className="overlay">
-        {tools.overlay(s)}
-        {(placeMode || drawId || measure) &&
+        {tool === 'select' && tools.overlay(s)}
+        {paint.overlay(s)}
+        {line.overlay(s)}
+        {text.overlay(s)}
+        {(drawId || measure) &&
           anchors.map((a) => (
-            <circle key={a.id} cx={a.x} cy={a.y} r={(placeMode ? 5 : 3.5) / s} fill="var(--accent)" stroke="#fff" strokeWidth={1.5 / s} opacity={placeMode ? 0.9 : 0.55} />
+            <circle key={a.id} cx={a.x} cy={a.y} r={3.5 / s} fill="var(--accent)" stroke="#fff" strokeWidth={1.5 / s} opacity={0.55} />
           ))}
         {measure && measure.length > 1 && (
           <polyline points={measure.map((q) => `${q.x},${q.y}`).join(' ')} fill="none" stroke="#e67e22" strokeWidth={2.5 / s} strokeLinejoin="round" />
@@ -362,21 +285,18 @@ export function Editor() {
         {drawPoints.map((q, i) => (
           <circle key={`dp${i}`} cx={q.x} cy={q.y} r={6 / s} fill="#fff" stroke="var(--accent)" strokeWidth={2.5 / s} />
         ))}
-        {selected && (
-          <circle
-            cx={selected.x}
-            cy={selected.y}
-            r={Math.max((selected.sizeMm / unitMm) * 0.75, 18 / s)}
-            fill="none"
-            stroke="var(--accent)"
-            strokeWidth={2 / s}
-            strokeDasharray={`${6 / s} ${4 / s}`}
-          />
-        )}
       </g>
     ),
-    [placeMode, drawId, measure, drawPoints, anchors, selected, unitMm, tools],
+    [tool, drawId, measure, drawPoints, anchors, tools, paint, line, text],
   );
+
+  const hud = tools.hudText ?? line.hudText ?? text.hudText;
+  const reveal = useMemo(() => {
+    if (!textEdit || !scene) return null;
+    const st = readText(design, scene, textEdit);
+    return st && textEdit.kind !== 'ring' ? { x: st.x, y: st.y, key: textEdit.kind === 'new' ? `${textEdit.x},${textEdit.y}` : targetKey(textEdit) } : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [textEdit]);
 
   const toggleText = () => {
     const on = !design.text.visible;
@@ -387,7 +307,9 @@ export function Editor() {
   };
 
   const onTab = (id: PanelId) => {
-    setEditorUI({ panel: panel === id ? null : id, placeMode: false, drawFigureId: null, measure: null });
+    finishText();
+    if (panel === id) setEditorUI({ panel: null });
+    else chooseTool('select', { panel: id });
   };
 
   // what the measuring tool reads: a position, a length with its slope, or an angle between two lengths
@@ -405,6 +327,8 @@ export function Editor() {
               a: mmN(Math.hypot(measure[1].x - measure[0].x, measure[1].y - measure[0].y)),
               b: mmN(Math.hypot(measure[2].x - measure[1].x, measure[2].y - measure[1].y)),
             });
+
+  const panelName = activePanel === 'paint' ? t('tool.paint') : activePanel ? t(TABS.find((x) => x.id === activePanel)!.key) : '';
 
   return (
     <div className={`editor${wide ? ' editor--wide' : ''}`}>
@@ -455,27 +379,25 @@ export function Editor() {
             <Canvas
               scene={scene}
               insets={insets}
+              cover={cover}
               overlay={overlay}
               onTap={onTap}
               dragTest={dragTest}
               onDrag={onDrag}
               onDragEnd={onDragEnd}
               resetKey={design.id}
-              extraControls={
+              onHover={onHover}
+              doubleTapFit={tool === 'select' && !measure && !drawId}
+              cursor={tool === 'paint' ? 'crosshair' : tool === 'line' || measure || drawId ? 'crosshair' : tool === 'text' ? 'text' : undefined}
+              reveal={reveal}
+              controlsBottom={wide ? 0 : tabH + (sheetOpen ? sheetH : 0)}
+              extraControls={keyboard ? undefined :
                 <>
-                  <button type="button" className="float-btn float-btn--round" onClick={() => setEditorUI({ helpOpen: true })} aria-label={t('help.open')}>
-                    <Icon name="info" size={20} />
-                  </button>
-                  <button
-                    type="button"
-                    className={`float-btn float-btn--round${measure ? ' is-on' : ''}`}
-                    onClick={() => setEditorUI({ measure: measure ? null : [], placeMode: false, drawFigureId: null })}
-                    aria-pressed={!!measure}
-                    aria-label={t('measure.open')}
-                    title={t('measure.open')}
-                  >
-                    <Icon name="ruler" size={20} />
-                  </button>
+                  {(wide || tool === 'select') && (
+                    <button type="button" className="float-btn float-btn--round" onClick={() => setEditorUI({ helpOpen: true })} aria-label={t('help.open')} title={t('help.open')}>
+                      <Icon name="help" size={20} />
+                    </button>
+                  )}
                   <button
                     type="button"
                     className={`float-btn float-btn--round${snapOn ? ' is-on' : ''}`}
@@ -500,14 +422,14 @@ export function Editor() {
           </div>
         )}
 
-        {(invalid || placeMode || drawId || measure || (toolsActive && selCount > 0 && !sheetOpen) || tools.hudText) && (
+        {(invalid || drawId || measure || (toolsActive && selCount > 0 && !sheetOpen) || hud) && (
           <div className="canvas-banners" style={{ top: topH + 8 }}>
-            {toolsActive && selCount > 0 && !tools.hudText && !sheetOpen && (
+            {toolsActive && selCount > 0 && !hud && !sheetOpen && (
               <SelectionBar design={design} nearMisses={tools.nearMisses} onFix={tools.fixNow} onEdit={() => setEditorUI({ panel: 'shape', arrangeOpen: false })} />
             )}
-            {tools.hudText && (
+            {hud && (
               <div className="banner banner--hud" role="status" aria-live="polite">
-                <span>{tools.hudText}</span>
+                <span>{hud}</span>
               </div>
             )}
             {invalid && (
@@ -550,15 +472,6 @@ export function Editor() {
                 </button>
               </div>
             )}
-            {placeMode && (
-              <div className="banner banner--accent" role="status">
-                <Icon name="pin" size={20} />
-                <span>{t('place.banner')}</span>
-                <button type="button" className="text-btn" onClick={() => setEditorUI({ placeMode: false, panel: 'text' })}>
-                  {t('common.cancel')}
-                </button>
-              </div>
-            )}
           </div>
         )}
       </div>
@@ -566,12 +479,21 @@ export function Editor() {
       {wide && activePanel && scene && (
         <aside className="inspector material" aria-label={t('editor.inspector')} style={{ paddingTop: topH }}>
           <div className="inspector-head">
-            <Segmented
-              label={t('editor.panels')}
-              value={activePanel}
-              onChange={(id) => setEditorUI({ panel: id })}
-              options={TABS.map((tb) => ({ value: tb.id, label: t(tb.key) }))}
-            />
+            {activePanel === 'paint' ? (
+              <div className="inspector-title">
+                <h2>{t('tool.paint')}</h2>
+                <button type="button" className="text-btn" onClick={() => setEditorUI({ panel: 'shape' })}>
+                  {t('common.done')}
+                </button>
+              </div>
+            ) : (
+              <Segmented
+                label={t('editor.panels')}
+                value={activePanel}
+                onChange={(id) => setEditorUI({ panel: id })}
+                options={TABS.map((tb) => ({ value: tb.id, label: t(tb.key) }))}
+              />
+            )}
           </div>
           <div className="inspector-body">
             <PanelContent id={activePanel} design={design} scene={scene} />
@@ -584,8 +506,8 @@ export function Editor() {
           <Sheet
             open={sheetOpen}
             onClose={() => setEditorUI({ panel: null })}
-            label={activePanel ? t(TABS.find((x) => x.id === activePanel)!.key) : ''}
-            title={activePanel ? t(TABS.find((x) => x.id === activePanel)!.key) : ''}
+            label={panelName}
+            title={panelName}
             bottomOffset={tabH}
             topReserve={topH}
             onHeightChange={setSheetH}
@@ -603,7 +525,9 @@ export function Editor() {
         </>
       )}
 
-      {scene && <PlaceEditor scene={scene} bottomOffset={wide ? 0 : tabH} topReserve={topH} />}
+      {scene && !sheetOpen && !arrangeOpen && !drawId && (
+        <ToolDock design={design} scene={scene} shaper={shaper} bottom={dockBottom} wide={wide} compact={keyboard > 0} inUse={inUse} onHeight={onDockHeight} />
+      )}
       <ArrangeSheet design={design} scene={scene} bottomOffset={wide ? 0 : tabH} topReserve={topH} />
       <ExportSheet open={exportOpen} onClose={() => setEditorUI({ exportOpen: false })} design={design} scene={scene} />
       <HelpSheet open={helpOpen} onClose={() => setEditorUI({ helpOpen: false })} />

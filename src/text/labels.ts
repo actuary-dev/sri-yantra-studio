@@ -117,8 +117,8 @@ export function buildLabels(design: Design, anchors: Anchor[], unitMm: number, s
       if (!text) continue;
       const anchor = group[mod(set.start + (set.clockwise ? -i : i), n)];
       let size = (ov?.sizeMm ?? set.sizeMm) / unitMm;
-      if (set.fit) {
-        const m = measureText(shaper, text, font, 1);
+      if (set.fit && ov?.sizeMm === undefined) {
+        const m = measureText(shaper, text, ov?.font ?? font, 1);
         const half = Math.hypot(m.width / 2, m.height / 2);
         const limit = anchor.r * 0.9;
         if (half > 0 && half * size > limit) size = Math.max(limit / half, size * 0.25);
@@ -134,26 +134,29 @@ export function buildLabels(design: Design, anchors: Anchor[], unitMm: number, s
         y: anchor.y + Math.sin(rad) * set.offset + (ov?.dy ?? 0),
         size,
         angle: orientAngle(set.orient, anchor.outDeg) + set.angleDeg + (ov?.angleDeg ?? 0),
-        font,
-        fill,
+        font: ov?.font ?? font,
+        fill: ov?.color ?? set.color ?? fill,
+        outlineMm: ov?.outlineMm,
       });
     }
   }
 
   for (const c of design.text.custom) {
     if (!c.text) continue;
+    const held = c.anchor ? anchors.find((a) => a.id === c.anchor) : undefined;
     out.push({
       kind: 'text',
       layer: 'text',
       role: 'label:custom',
       id: `custom:${c.id}`,
       text: c.text,
-      x: c.x,
-      y: c.y,
+      x: held ? held.x : c.x,
+      y: held ? held.y : c.y,
       size: c.sizeMm / unitMm,
       angle: c.angleDeg,
-      font,
-      fill,
+      font: c.font ?? font,
+      fill: c.color ?? fill,
+      outlineMm: c.outlineMm,
     });
   }
   return out;

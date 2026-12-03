@@ -12,7 +12,7 @@ import {
 import type { Design, Scene, ShapeFigure } from '../core/types';
 import { pathToD } from '../core';
 import { studio, useStudio } from './store';
-import { editorUI, setEditorUI, showToast, useEditorUI } from './runtime';
+import { editorUI, setBrush, setEditorUI, showToast, useEditorUI } from './runtime';
 import { collectSnaps, nearestCurve, nearestPoint, primFigure, snapAlong, snapAngle, type SnapKind, type SnapSet } from './snap';
 import {
   addArrangedCopies, checkCorners, convertPolygon, convertible, copySelection, deleteSelection, duplicateSelection, fixCorners, flipSelection,
@@ -44,7 +44,7 @@ function buildHitIndex(design: Design, scene: Scene): HitIndex {
   const figs = centreOf(design);
   const sriId = figs.find((f) => f.type === 'sri')?.id ?? null;
   const segs: HitIndex['segs'] = [], circles: HitIndex['circles'] = [];
-  for (const pr of scene.prims) {
+  for (const pr of scene.linework) {
     const id = primFigure(pr.layer, sriId);
     if (!id || pr.role === 'fill') continue;
     if (pr.kind === 'circle') circles.push({ id, c: { x: pr.cx, y: pr.cy }, r: pr.r });
@@ -174,6 +174,11 @@ export function useShapeTools({ design, scene, active }: ShapeToolsArgs) {
       if (!hitIx) return;
       const id = hitFigure(hitIx, { x, y }, GRAB_PX / s / 1.6);
       const ui = editorUI.getState();
+      if (id?.startsWith('line:')) {
+        // a single line has its own tool
+        setEditorUI({ sel: [], tool: 'line', lineSel: id.slice(5) });
+        return;
+      }
       if (ui.multi || shift.current) {
         if (!id) return;
         setEditorUI({ sel: ui.sel.includes(id) ? ui.sel.filter((q) => q !== id) : [...ui.sel, id] });
@@ -331,7 +336,7 @@ export function useShapeTools({ design, scene, active }: ShapeToolsArgs) {
     (s: number) => {
       if (!scene) return null;
       const selSet = new Set(sel);
-      const hl = scene.prims.filter((p) => {
+      const hl = scene.linework.filter((p) => {
         const id = primFigure(p.layer, sriId);
         return id && selSet.has(id) && p.kind !== 'text' && p.role !== 'fill';
       });
@@ -447,6 +452,7 @@ export function SelectionBar({ design, nearMisses, onFix, onEdit }: { design: De
       {!onlySri && btn('copy', t('sel.copy'), () => { const n = copySelection(); if (n) showToast(t('sel.copiedN', { n }), 'info', 2000); })}
       {conv && btn('magnet', t('sel.makeFree'), () => { const n = convertPolygon(conv.id); if (n) showToast(t('sel.madeFree', { n }), 'success', 3000); }, ' is-accent')}
       {nearMisses > 0 && btn('magnet', t('sel.fix', { n: nearMisses }), onFix, ' is-warn')}
+      {btn('tabStyle', t('sel.colour'), () => { setEditorUI({ tool: 'paint', paintTarget: 'lines', panel: null, sel: [], multi: false }); setBrush({ lineScope: 'shape' }); })}
       {btn('pencil', t('sel.edit'), onEdit)}
       {btn('trash', t('common.delete'), () => deleteSelection(), ' is-destructive')}
       <button

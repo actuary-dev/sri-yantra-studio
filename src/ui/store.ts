@@ -18,6 +18,10 @@ export interface Settings {
   translit: boolean;
   /** dragged corners and shapes jump onto corners, crossings, lines and circles */
   snap: boolean;
+  /** palette shown in the colour tool */
+  palette: string;
+  /** colours used lately, newest first */
+  recent: string[];
 }
 
 export interface KVStorage {
@@ -64,6 +68,9 @@ export interface StudioState {
   setExportOptions(opts: ExportOptions): void;
   setTranslit(on: boolean): void;
   setSnap(on: boolean): void;
+  setPalette(id: string): void;
+  /** remember a colour that was used */
+  useColour(c: string): void;
   /** add designs read from a file; returns how many were added */
   importDesigns(list: unknown[]): Design[];
 }
@@ -79,7 +86,7 @@ export type StudioStore = StoreApi<StudioState> & {
   flush(): void;
 };
 
-const DEFAULT_SETTINGS: Settings = { lang: 'en', exportOptions: null, translit: false, snap: true };
+const DEFAULT_SETTINGS: Settings = { lang: 'en', exportOptions: null, translit: false, snap: true, palette: 'tradition', recent: [] };
 
 export function isDesign(v: unknown): v is Design {
   if (!v || typeof v !== 'object') return false;
@@ -141,6 +148,8 @@ export function loadSettings(storage: KVStorage | null): Settings {
     exportOptions: s.exportOptions && typeof s.exportOptions === 'object' ? s.exportOptions : null,
     translit: s.translit === true,
     snap: s.snap !== false,
+    palette: typeof s.palette === 'string' ? s.palette : 'tradition',
+    recent: Array.isArray(s.recent) ? s.recent.filter((c): c is string => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c)).slice(0, 10) : [],
   };
 }
 
@@ -312,6 +321,20 @@ export function createStudioStore(options: StudioStoreOptions = {}): StudioStore
 
       setSnap(snap) {
         const settings = { ...get().settings, snap };
+        set({ settings });
+        persistSettings(settings);
+      },
+
+      setPalette(palette) {
+        const settings = { ...get().settings, palette };
+        set({ settings });
+        persistSettings(settings);
+      },
+
+      useColour(c) {
+        const cur = get().settings;
+        if (cur.recent[0] === c) return;
+        const settings = { ...cur, recent: [c, ...cur.recent.filter((x) => x !== c)].slice(0, 10) };
         set({ settings });
         persistSettings(settings);
       },
