@@ -5,7 +5,7 @@
  * re-renders the triangles and a band change only that band.
  */
 import { memo, useMemo, type ReactNode } from 'react';
-import type { FontId, Paint, Prim, Scene, TextPrim } from '../core/types';
+import type { FontId, Gradient, Paint, PathPrim, Prim, Scene, TextPrim } from '../core/types';
 import { pathToD } from '../core/path';
 
 export const FONT_CSS: Record<FontId, string> = {
@@ -61,6 +61,8 @@ function hashSegment(prims: Prim[]): string {
     str(p.kind);
     if (p.kind === 'path') {
       paint(p.paint);
+      str(p.cap);
+      if (p.gradient) str(JSON.stringify(p.gradient));
       for (const c of p.d) {
         str(c[0]);
         for (let i = 1; i < c.length; i++) num(c[i] as number);
@@ -78,6 +80,7 @@ function hashSegment(prims: Prim[]): string {
       num(p.y);
       num(p.size);
       num(p.angle);
+      num(p.outlineMm ?? 0);
       if (p.arc) {
         num(p.arc.r);
         num(p.arc.centerDeg);
@@ -93,22 +96,24 @@ function hashSegment(prims: Prim[]): string {
 
 /* -------------------------------------------------------------- elements */
 
+const SEAL_MM = 0.12;
 const PRECISE = new Set(['triangles', 'cells', 'bindu', 'guides']);
 
-function paintProps(paint: Paint, layer: string, unitMm: number, minSw: number) {
-  const miter = layer === 'triangles' || layer === 'cells' || layer.startsWith('fig:');
+function paintProps(paint: Paint, layer: string, unitMm: number, minSw: number, cap?: 'round' | 'butt') {
+  const miter = cap !== 'round' && (layer === 'triangles' || layer === 'cells' || layer === 'paint' || layer.startsWith('fig:'));
   return {
     fill: paint.fill ?? 'none',
     stroke: paint.stroke ?? 'none',
     strokeWidth: paint.stroke ? Math.max(paint.strokeMm / unitMm, minSw) : undefined,
     strokeLinejoin: miter ? ('miter' as const) : ('round' as const),
-    strokeLinecap: miter ? ('butt' as const) : ('round' as const),
+    strokeLinecap: miter || cap === 'butt' ? ('butt' as const) : ('round' as const),
     strokeMiterlimit: miter ? 12 : undefined,
   };
 }
 
-function textEl(p: TextPrim, key: string) {
+function textEl(p: TextPrim, key: string, unitMm: number, minSw: number) {
   if (p.outline) {
+    if (p.outlineMm) return <path key={key} d={pathToD(p.outline, 5)} fill="none" stroke={p.fill} strokeWidth={Math.max(p.outlineMm / unitMm, minSw)} strokeLinejoin="round" />;
     return <path key={key} d={pathToD(p.outline, 5)} fill={p.fill} fillRule="nonzero" />;
   }
   if (p.arc) return null; // text on a circle needs the shaper
@@ -130,14 +135,53 @@ function textEl(p: TextPrim, key: string) {
   );
 }
 
+/** A name for a blend that is the same for the same blend (several drawings can be on one page). */
+function gradientId(g: Gradient): string {
+  let h = 5381;
+  const s = JSON.stringify(g);
+  for (let i = 0; i < s.length; i++) h = (Math.imul(h, 33) + s.charCodeAt(i)) | 0;
+  return `blend-${(h >>> 0).toString(36)}-${s.length}`;
+}
+
+function gradientEl(g: Gradient, id: string) {
+  const stops = (
+    <>
+      <stop offset="0" stopColor={g.from} />
+      <stop offset="1" stopColor={g.to} />
+    </>
+  );
+  return g.type === 'linear' ? (
+    <linearGradient id={id} gradientUnits="userSpaceOnUse" x1={g.x1} y1={g.y1} x2={g.x2} y2={g.y2}>{stops}</linearGradient>
+  ) : (
+    <radialGradient id={id} gradientUnits="userSpaceOnUse" cx={g.cx} cy={g.cy} r={g.r}>{stops}</radialGradient>
+  );
+}
+
+/** A coloured area, its pattern or its inner outline. */
+function areaEl(p: PathPrim, key: string, unitMm: number, minSw: number) {
+  const d = pathToD(p.d, 5);
+  if (p.gradient) {
+    const id = gradientId(p.gradient);
+    return (
+      <g key={key}>
+        <defs>{gradientEl(p.gradient, id)}</defs>
+        <path d={d} fill={`url(#${id})`} />
+      </g>
+    );
+  }
+  if (p.seal) return <path key={key} d={d} fill={p.paint.fill ?? 'none'} stroke={p.paint.fill ?? 'none'} strokeWidth={SEAL_MM / unitMm} strokeLinejoin="round" />;
+  // patterns are thinned out on a small picture rather than turning into a solid block
+  return <path key={key} d={d} {...paintProps(p.paint, p.layer, unitMm, p.role === 'rim' ? minSw : minSw * 0.5, p.cap)} />;
+}
+
 function primEl(p: Prim, key: string, unitMm: number, minSw: number) {
   switch (p.kind) {
     case 'path':
-      return <path key={key} d={pathToD(p.d, PRECISE.has(p.layer) ? 6 : 5)} {...paintProps(p.paint, p.layer, unitMm, minSw)} />;
+      return p.layer === 'paint' ? areaEl(p, key, unitMm, minSw) : <path key={key} d={pathToD(p.d, PRECISE.has(p.layer) ? 6 : 5)} {...paintProps(p.paint, p.layer, unitMm, minSw, p.cap)} />;
     case 'circle':
       return <circle key={key} cx={p.cx} cy={p.cy} r={p.r} {...paintProps(p.paint, p.layer, unitMm, minSw)} />;
     case 'text':
-      return textEl(p, key);
+      return textEl(p, key, unitMm, minSw);
   }
 }
 

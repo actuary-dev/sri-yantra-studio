@@ -32,6 +32,7 @@ const MAX_PAIR_SEGS = 4000;
 /** Which figure a prim belongs to ('triangles'/'cells' belong to the Sri Yantra). */
 export function primFigure(layer: string, sriId: string | null): string | null {
   if (layer.startsWith('fig:')) return layer.slice(4);
+  if (layer.startsWith('line:')) return layer;
   if ((layer === 'triangles' || layer === 'cells') && sriId) return sriId;
   return null;
 }
@@ -76,7 +77,7 @@ export function collectSnaps(scene: Scene, exclude: Set<string>, sriId: string |
   const segs: [Pt, Pt][] = [];
   const circles: { c: Pt; r: number }[] = [];
   const points: { p: Pt; kind: SnapKind }[] = [];
-  for (const pr of scene.prims) {
+  for (const pr of scene.linework) {
     if (SKIP_LAYERS.has(pr.layer) || pr.role === 'fill' || pr.role === 'ground') continue;
     const fid = primFigure(pr.layer, sriId);
     if (fid && exclude.has(fid)) continue;

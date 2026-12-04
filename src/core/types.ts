@@ -28,8 +28,13 @@ export interface Paint {
   fill: string | null;
 }
 
+/** A two-colour blend across a filled area, in scene units. `fill` still holds a plain colour for renderers without blends. */
+export type Gradient =
+  | { type: 'linear'; x1: number; y1: number; x2: number; y2: number; from: string; to: string }
+  | { type: 'radial'; cx: number; cy: number; r: number; from: string; to: string };
+
 interface PrimBase {
-  /** layer id: 'cells' | 'triangles' | 'bindu' | 'guides' | 'text' | `band:<bandId>` */
+  /** layer id: 'cells' | 'triangles' | 'bindu' | 'guides' | 'text' | 'paint' | `band:<bandId>` | `fig:<figureId>` | `line:<lineId>` */
   layer: string;
   /** free-form tag for debugging/selecting, e.g. 'triangle:3', 'cell:1:7', 'petal:4' */
   role?: string;
@@ -39,6 +44,11 @@ export interface PathPrim extends PrimBase {
   kind: 'path';
   d: PathCmd[];
   paint: Paint;
+  gradient?: Gradient;
+  /** how line ends look; default depends on the layer */
+  cap?: 'round' | 'butt';
+  /** a coloured area: grown by a hair so that two touching areas show no gap between them */
+  seal?: boolean;
 }
 
 export interface CirclePrim extends PrimBase {
@@ -65,6 +75,8 @@ export interface TextPrim extends PrimBase {
   angle: number;
   font: FontId;
   fill: string;
+  /** draw only the outline of the letters, this thick (mm) */
+  outlineMm?: number;
   /**
    * Text set along a circle centred on the origin. Glyphs sit with their
    * baseline on radius `r`; the string is centred on `centerDeg`.
@@ -205,6 +217,8 @@ export interface TextRingBand extends BandBase {
   separator: string;
   /** tops of letters toward the centre */
   inward: boolean;
+  /** own colour; null or absent = the line colour */
+  color?: string | null;
 }
 
 export type GateStyle = 'classic' | 'plain' | 'stepped';
@@ -343,6 +357,17 @@ export interface GridFigure extends FigureBase {
   blocks?: number;
   /** blocks of cells joined into one; the block shows the text of its top-left cell */
   merges?: GridMerge[];
+  /** look of single cells, by cell number (row × cols + col) */
+  cellStyles?: Record<number, TextLook>;
+}
+
+/** How one piece of lettering differs from the rest of the design. */
+export interface TextLook {
+  color?: string;
+  font?: FontId;
+  sizeMm?: number;
+  /** outline only, this thick (mm) */
+  outlineMm?: number;
 }
 
 export interface GridMerge {
@@ -491,6 +516,9 @@ export interface LabelOverride {
   dx?: number;
   dy?: number;
   hidden?: boolean;
+  color?: string;
+  font?: FontId;
+  outlineMm?: number;
 }
 
 export interface LabelSet {
@@ -515,6 +543,8 @@ export interface LabelSet {
   /** traverse anchors clockwise instead of the default anticlockwise */
   clockwise: boolean;
   overrides: Record<number, LabelOverride>;
+  /** colour of the whole set; absent = the colour of all text */
+  color?: string;
 }
 
 export interface CustomLabel {
@@ -525,6 +555,86 @@ export interface CustomLabel {
   y: number;
   sizeMm: number;
   angleDeg: number;
+  /** when set, the label stays on this place (anchor id) even when the figure under it changes */
+  anchor?: string;
+  color?: string;
+  font?: FontId;
+  outlineMm?: number;
+}
+
+/* ------------------------------------------------- colouring single parts */
+
+export type AreaKind = 'solid' | 'fade' | 'glow' | 'lines' | 'mesh' | 'dots';
+
+/** How one enclosed area is filled. */
+export interface AreaStyle {
+  color: string;
+  /** default 'solid' · 'fade' straight blend · 'glow' blend from the middle · 'lines' / 'mesh' / 'dots' engraver's patterns */
+  kind?: AreaKind;
+  /** second colour of a blend, or the ground behind a pattern (null = none) */
+  color2?: string | null;
+  /** direction of the blend or of the pattern lines, degrees */
+  angleDeg?: number;
+  /** distance between pattern lines or dots, mm */
+  gapMm?: number;
+  /** thickness of pattern lines / dot diameter, mm */
+  lineMm?: number;
+  /** strength of the colour, 0–1 (mixed with the paper) */
+  tint?: number;
+  /** a second outline just inside the area */
+  rim?: { color: string; mm: number; gapMm: number };
+}
+
+export interface AreaPaint {
+  /** name of the area: the lines around it, in order (see parts.ts) */
+  key: string;
+  /** a point inside, used when the lines around it have changed */
+  x: number;
+  y: number;
+  style: AreaStyle;
+}
+
+export type Dash = 'solid' | 'dash' | 'dot' | 'dashdot' | 'none';
+
+export interface LineStyle {
+  /** null or absent = as drawn */
+  color?: string | null;
+  /** absent = as drawn */
+  mm?: number;
+  /** 'none' hides it */
+  dash?: Dash;
+}
+
+export interface LinePaint {
+  /** 'shape' = every line of one figure or ring · 'line' = one whole side · 'piece' = between two crossings */
+  scope: 'shape' | 'line' | 'piece';
+  /** layer (scope 'shape') or line id */
+  id: string;
+  /** pieces: what it runs between, and where along the line its middle is (0–1) */
+  key?: string;
+  t?: number;
+  style: LineStyle;
+}
+
+export interface PaintSpec {
+  areas: AreaPaint[];
+  lines: LinePaint[];
+}
+
+/** A single straight line drawn with the line tool. */
+export interface DrawnLine {
+  id: string;
+  ax: number;
+  ay: number;
+  bx: number;
+  by: number;
+  /** repeated this many times, turned evenly about the centre (1 = once) */
+  repeat: number;
+  /** also drawn mirrored left to right */
+  mirror?: boolean;
+  lineMm: number;
+  color?: string | null;
+  dash?: Dash;
 }
 
 export interface TextSpec {
@@ -578,6 +688,10 @@ export interface Design {
   /** ordered from the triangle circle outwards */
   bands: Band[];
   text: TextSpec;
+  /** colours and styles of single areas and line pieces */
+  paint?: PaintSpec;
+  /** single lines drawn by hand */
+  lines?: DrawnLine[];
   style: { ink: string; paper: string };
   guides: {
     marma: boolean;
@@ -644,6 +758,8 @@ export interface Scene {
   lines: SceneLine[];
   /** every circle of the centre figures and plain circle bands */
   rounds: { x: number; y: number; r: number }[];
+  /** the drawing before single areas and lines were coloured (what parts.ts takes apart) */
+  linework: Prim[];
   ink: string;
   paper: string;
 }

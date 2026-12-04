@@ -1,4 +1,4 @@
-/** "How to use": seven illustrated steps and a short note about the geometry. */
+/** "How to use": nine illustrated steps and a short note about the geometry. */
 import type { ReactNode } from 'react';
 import { useT, type TKey } from './i18n';
 import { Sheet } from './components/Sheet';
@@ -48,6 +48,19 @@ const ART: ReactNode[] = [
     <path d="M8 52h44L40 14Z" />
     <path d="M18 52a10 10 0 0 0-3-7" className="hl" />
     <circle cx="40" cy="14" r="4" className="hl" />
+  </g>,
+  // 8 colour single parts
+  <g key="8">
+    <path d="M32 8 56 50H8Z M32 60 8 22h48Z" />
+    <path d="M32 8 40 22H24Z" className="hl" fill="currentColor" fillOpacity="0.35" />
+    <path d="M56 22 48 36 40 22Z" className="hl" fill="currentColor" fillOpacity="0.2" />
+  </g>,
+  // 9 draw a line
+  <g key="9">
+    <circle cx="32" cy="32" r="24" />
+    <path d="M15 49 49 15" className="hl" />
+    <circle cx="15" cy="49" r="4" className="hl" />
+    <circle cx="49" cy="15" r="4" className="hl" />
   </g>,
 ];
 

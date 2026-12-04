@@ -45,3 +45,27 @@ export function useElementHeight(el: HTMLElement | null): number {
   }, [el]);
   return h;
 }
+
+/** Height of the on-screen keyboard (0 when it is hidden). */
+export function useKeyboardInset(active: boolean): number {
+  const [h, setH] = useState(0);
+  useEffect(() => {
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    if (!active || !vv) {
+      setH(0);
+      return;
+    }
+    const on = () => {
+      const gap = window.innerHeight - vv.height - vv.offsetTop;
+      setH(gap > 80 ? Math.round(gap) : 0);
+    };
+    on();
+    vv.addEventListener('resize', on);
+    vv.addEventListener('scroll', on);
+    return () => {
+      vv.removeEventListener('resize', on);
+      vv.removeEventListener('scroll', on);
+    };
+  }, [active]);
+  return h;
+}

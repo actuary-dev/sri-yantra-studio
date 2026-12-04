@@ -44,9 +44,57 @@ export type IconName =
   | 'magnet'
   | 'multi'
   | 'upload'
-  | 'download';
+  | 'download'
+  | 'cursor'
+  | 'bucket'
+  | 'line'
+  | 'dropper'
+  | 'eraser'
+  | 'sliders'
+  | 'sparkle';
 
 const P: Record<IconName, ReactNode> = {
+  cursor: <path d="M5.5 3.5 18.5 11l-5.8 1.6-2.4 5.9-4.8-15Z" />,
+  bucket: (
+    <>
+      <path d="m11 3.5 8 8-7.2 7.2a1.8 1.8 0 0 1-2.6 0l-5.4-5.4a1.8 1.8 0 0 1 0-2.6L11 3.5Z" />
+      <path d="M3.4 12h15.2" />
+      <path d="M20.3 15.2c1 1.4 1.4 2.2 1.4 2.9a1.5 1.5 0 0 1-3 0c0-.7.5-1.5 1.6-2.9Z" fill="currentColor" />
+    </>
+  ),
+  line: (
+    <>
+      <path d="M6.5 17.5 17.5 6.5" />
+      <circle cx="5" cy="19" r="2" />
+      <circle cx="19" cy="5" r="2" />
+    </>
+  ),
+  dropper: (
+    <>
+      <path d="m13 7 4 4" />
+      <path d="M14 8.2 5.5 16.7 4 20l3.3-1.5L15.8 10" />
+      <path d="m15 6 1.6-1.6a2.1 2.1 0 0 1 3 3L18 9" />
+    </>
+  ),
+  eraser: (
+    <>
+      <path d="m8 19-4-4a1.8 1.8 0 0 1 0-2.5L12.5 4a1.8 1.8 0 0 1 2.5 0l5 5a1.8 1.8 0 0 1 0 2.5L12.5 19H8Z" />
+      <path d="M8.5 8 16 15.5M8 19.5h12" />
+    </>
+  ),
+  sliders: (
+    <>
+      <path d="M4 7h9M18 7h2M4 17h2M11 17h9" />
+      <circle cx="15.5" cy="7" r="2.3" />
+      <circle cx="8.5" cy="17" r="2.3" />
+    </>
+  ),
+  sparkle: (
+    <>
+      <path d="M11 4c.8 4.4 2.6 6.2 7 7-4.4.8-6.2 2.6-7 7-.8-4.4-2.6-6.2-7-7 4.4-.8 6.2-2.6 7-7Z" />
+      <path d="M18.5 15.5c.3 1.7 1 2.4 2.7 2.7-1.7.3-2.4 1-2.7 2.7-.3-1.7-1-2.4-2.7-2.7 1.7-.3 2.4-1 2.7-2.7Z" />
+    </>
+  ),
   rotateL: (
     <>
       <path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3" />

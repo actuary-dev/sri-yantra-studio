@@ -1,6 +1,8 @@
 export * from './types';
 export * from './path';
-export { buildScene, checkGeometry, centreOf } from './scene';
+export { buildScene, checkGeometry, centreOf, drawnCopies, drawnLines } from './scene';
+export * from './parts';
+export * from './paint';
 export { arrange } from './planar';
 export { SYMBOL_NAMES, validMerges } from './shapes';
 export { polygonLoops, gridLayout, latticeLines, latticeHollow, raySegments, orbitPlacements } from './figures';

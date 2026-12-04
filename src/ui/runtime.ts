@@ -4,7 +4,9 @@
  */
 import { createStore } from 'zustand/vanilla';
 import { useStore } from 'zustand';
+import type { AreaStyle, Dash, LineStyle } from '../core/types';
 import type { Shaper } from '../text';
+import type { TextTarget } from './textOps';
 import { loadShaper } from '../text';
 
 /* ------------------------------------------------------------- shaper */
@@ -42,22 +44,43 @@ export function useShaper(): Shaper | null {
 
 /* ------------------------------------------------------------ editor UI */
 
-export type PanelId = 'shape' | 'rings' | 'text' | 'style';
+export type PanelId = 'shape' | 'rings' | 'text' | 'style' | 'paint';
 
-export interface PendingPlace {
-  x: number;
-  y: number;
-  /** id of the anchor that was snapped to, if any */
-  anchorId: string | null;
+/** What a tap on the drawing does. */
+export type ToolId = 'select' | 'paint' | 'line' | 'text';
+export type PaintTarget = 'areas' | 'lines' | 'letters';
+/** 'alike' = every part of the same shape at the same distance from the centre (or the same ring of the Sri Yantra) */
+export type Reach = 'one' | 'mirror' | 'alike';
+
+export interface Brush {
+  color: string;
+  /** look of a coloured area, apart from its colour */
+  area: Omit<AreaStyle, 'color'>;
+  /** also style the lines around a coloured area */
+  outline: LineStyle | null;
+  /** thickness (absent = as drawn) and pattern of coloured lines */
+  line: { mm?: number; dash: Dash };
+  lineScope: 'piece' | 'line' | 'shape';
+  reach: Reach;
 }
 
 interface EditorUIState {
   panel: PanelId | null;
-  /** canvas is waiting for a tap to place new text */
-  placeMode: boolean;
-  /** a place was chosen; the compact editor is open */
-  pending: PendingPlace | null;
-  selectedCustomId: string | null;
+  tool: ToolId;
+  paintTarget: PaintTarget;
+  /** the next tap picks up the look of what is tapped */
+  picking: boolean;
+  /** taps take colours away again */
+  erasing: boolean;
+  brush: Brush;
+  /** first end of a line that is being tapped out */
+  lineStart: { x: number; y: number } | null;
+  /** the drawn line being changed */
+  lineSel: string | null;
+  /** how the next drawn line looks */
+  lineLook: { lineMm: number | null; color: string | null; dash: Dash; repeat: number; mirror: boolean };
+  /** the piece of lettering being written or changed */
+  textEdit: TextTarget | null;
   /** id of the free shape that canvas taps are adding points to */
   drawFigureId: string | null;
   /** while drawing a free shape: keep each new line on a multiple of this many degrees (0 = off) */
@@ -78,9 +101,15 @@ interface EditorUIState {
 
 export const editorUI = createStore<EditorUIState>()(() => ({
   panel: null,
-  placeMode: false,
-  pending: null,
-  selectedCustomId: null,
+  tool: 'select',
+  paintTarget: 'areas',
+  picking: false,
+  erasing: false,
+  brush: { color: '#b3261e', area: { kind: 'solid' }, outline: null, line: { dash: 'solid' }, lineScope: 'piece', reach: 'one' },
+  lineStart: null,
+  lineSel: null,
+  lineLook: { lineMm: null, color: null, dash: 'solid', repeat: 1, mirror: false },
+  textEdit: null,
   drawFigureId: null,
   drawSnapDeg: 0,
   measure: null,
@@ -101,6 +130,19 @@ export function useEditorUI<T>(sel: (s: EditorUIState) => T): T {
 
 export function setEditorUI(patch: Partial<EditorUIState>): void {
   editorUI.setState(patch);
+}
+
+export function setBrush(patch: Partial<Brush>): void {
+  editorUI.setState((s) => ({ brush: { ...s.brush, ...patch }, erasing: false }));
+}
+
+/** Change tool; whatever the last tool was in the middle of is dropped. */
+export function chooseTool(tool: ToolId, more: Partial<EditorUIState> = {}): void {
+  editorUI.setState({
+    tool, picking: false, erasing: false, lineStart: null, lineSel: null, textEdit: null, drawFigureId: null, measure: null,
+    ...(tool === 'select' ? {} : { sel: [], multi: false, arrangeOpen: false, preview: null }),
+    ...more,
+  });
 }
 
 /* --------------------------------------------------------------- toasts */

@@ -52,8 +52,8 @@ export function sceneToDxf(scene: Scene, opts: ExportOptions): string {
       continue;
     }
     let subs = flattenPath(it.d, DXF_TOLERANCE_MM);
-    // Filled, unstroked paths are lettering: weld overlapping glyphs into clean outlines.
-    if (it.fill && !it.stroke) {
+    // Filled, unstroked paths (and outlined lettering) are lettering: weld overlapping glyphs into clean outlines.
+    if ((it.fill && !it.stroke) || it.layer === 'text') {
       const closedPts = subs.filter((s) => s.closed).map((s) => {
         const a = s.pts[0], b = s.pts[s.pts.length - 1];
         return s.pts.length > 1 && Math.hypot(a.x - b.x, a.y - b.y) < 1e-9 ? s.pts.slice(0, -1) : s.pts;
