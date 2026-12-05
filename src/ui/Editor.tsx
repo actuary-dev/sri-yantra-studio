@@ -122,6 +122,19 @@ export function Editor() {
 
   useEffect(() => () => chooseTool('select', { panel: null, exportOpen: false, helpOpen: false, sel: [], multi: false, arrangeOpen: false, preview: null }), []);
 
+  // picking a shape anywhere (adding one, tapping it in the list, pasting, Ctrl+A) always goes back to
+  // working with shapes, so that colouring, a line, writing or measuring never takes over the next tap
+  useEffect(
+    () =>
+      editorUI.subscribe((s, prev) => {
+        if (!s.sel.length || s.sel === prev.sel) return;
+        if (s.tool === 'select' && !s.measure && !s.drawFigureId) return;
+        finishText();
+        chooseTool('select');
+      }),
+    [],
+  );
+
   // keyboard shortcuts: undo / redo, and working with the picked shapes
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

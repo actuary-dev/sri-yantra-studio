@@ -430,10 +430,13 @@ function TextStrip({ design, scene, shaper }: { design: Design; scene: Scene; sh
 
 type DockTool = ToolId | 'measure';
 
-const TOOLS: { id: DockTool; icon: IconName; key: 'tool.select' | 'tool.paint' | 'tool.line' | 'tool.text' | 'tool.measure'; hot: string }[] = [
-  { id: 'select', icon: 'cursor', key: 'tool.select', hot: 'V' },
+/**
+ * Working with shapes is what the drawing does when nothing else is on, so it has no button of its own:
+ * each of these is switched on for a while and off again (tap it again, tap Done, or press Esc).
+ * Lines are drawn from the Shape panel, next to the other shapes.
+ */
+const TOOLS: { id: Exclude<DockTool, 'select' | 'line'>; icon: IconName; key: 'tool.paint' | 'tool.text' | 'tool.measure'; hot: string }[] = [
   { id: 'paint', icon: 'bucket', key: 'tool.paint', hot: 'B' },
-  { id: 'line', icon: 'line', key: 'tool.line', hot: 'L' },
   { id: 'text', icon: 'tabText', key: 'tool.text', hot: 'T' },
   { id: 'measure', icon: 'ruler', key: 'tool.measure', hot: 'K' },
 ];
@@ -486,11 +489,17 @@ export function ToolDock({ design, scene, shaper, bottom, wide, compact, inUse, 
       {!compact && (
         <div className="tools material" role="toolbar" aria-label={t('tool.tools')}>
           {TOOLS.map((x) => (
-            <button key={x.id} type="button" className={`tool${active === x.id ? ' is-on' : ''}`} aria-pressed={active === x.id} title={`${t(x.key)} (${x.hot})`} onClick={() => pickTool(x.id)}>
+            <button key={x.id} type="button" className={`tool${active === x.id ? ' is-on' : ''}`} aria-pressed={active === x.id} title={`${t(x.key)} (${x.hot})`} onClick={() => pickTool(active === x.id ? 'select' : x.id)}>
               <Icon name={x.icon} size={22} />
               <span>{t(x.key)}</span>
             </button>
           ))}
+          {active !== 'select' && (
+            <button type="button" className="tool tool--done" title={t('tool.backHint')} aria-label={t('tool.backHint')} onClick={() => pickTool('select')}>
+              <Icon name="check" size={22} strokeWidth={2.6} />
+              <span>{t('common.done')}</span>
+            </button>
+          )}
         </div>
       )}
     </div>
