@@ -8,7 +8,7 @@ import type {
 import { arcFigure, circleFigure, crescentFigure, freeFigure, gridFigure, latticeFigure, lotusFigure, newId, polygonFigure, raysFigure, sriFigure, shapeFigure, symbolFigure, triangleFigure } from '../../presets';
 import { toDevanagariNumber } from '../../text';
 import { updateDesign as update } from '../store';
-import { setEditorUI, showToast, useEditorUI } from '../runtime';
+import { chooseTool, setEditorUI, showToast, useEditorUI } from '../runtime';
 import { convertible, convertPolygon } from '../shapeOps';
 import { ShapeFigureControls, shapeName } from './ShapeFigureControls';
 import { useT, type TFn, type TKey } from '../i18n';
@@ -785,7 +785,9 @@ function SriControls({ f, unitMm, design }: { f: SriFigure; unitMm: number; desi
   );
 }
 
-type AddKind = 'triangle' | 'freeTriangle' | 'star6' | 'square' | 'polygon' | 'circle' | 'lotus' | 'rays' | 'lattice' | 'arc' | 'crescent' | 'symbol' | 'free' | 'grid' | 'sri';
+const isPhone = () => typeof window !== 'undefined' && !!window.matchMedia && !window.matchMedia('(min-width: 900px)').matches;
+
+type AddKind = 'line' | 'triangle' | 'freeTriangle' | 'star6' | 'square' | 'polygon' | 'circle' | 'lotus' | 'rays' | 'lattice' | 'arc' | 'crescent' | 'symbol' | 'free' | 'grid' | 'sri';
 
 export function CentrePanel({ design, scene }: PanelProps) {
   const t = useT();
@@ -822,6 +824,11 @@ export function CentrePanel({ design, scene }: PanelProps) {
   };
 
   const add = (kind: AddKind) => {
+    if (kind === 'line') {
+      // a line is drawn straight on the drawing: on a phone the panel makes way for it
+      chooseTool('line', isPhone() ? { panel: null } : {});
+      return;
+    }
     const id = newId('f');
     // a new figure starts a little smaller than the smallest one already there, so it is easy to see
     const radii = figures.filter((f): f is PolygonFigure | CircleFigure | SriFigure | LotusFigure | LatticeFigure | ArcFigure | CrescentFigure => 'radius' in f).map((f) => f.radius);
@@ -877,11 +884,11 @@ export function CentrePanel({ design, scene }: PanelProps) {
     });
     setEditorUI({ sel: [id] });
     // on a phone, get the panel out of the way so the new shape can be dragged at once
-    if (typeof window !== 'undefined' && window.matchMedia && !window.matchMedia('(min-width: 900px)').matches) setEditorUI({ panel: null });
+    if (isPhone()) setEditorUI({ panel: null });
   };
 
-  const kinds: AddKind[] = ['freeTriangle', 'triangle', 'star6', 'square', 'polygon', 'circle', 'lotus', 'rays', 'lattice', 'arc', 'crescent', 'symbol', 'free', 'grid', ...(hasSri ? [] : (['sri'] as AddKind[]))];
-  const addGlyph: Record<AddKind, string> = { freeTriangle: '◺', triangle: '▼', star6: '✡', square: '■', polygon: '✴', circle: '○', lotus: '❀', rays: '✳', lattice: '▲', arc: '◠', crescent: '☾', symbol: '卐', free: '✎', grid: '▦', sri: '✡' };
+  const kinds: AddKind[] = ['line', 'freeTriangle', 'triangle', 'star6', 'square', 'polygon', 'circle', 'lotus', 'rays', 'lattice', 'arc', 'crescent', 'symbol', 'free', 'grid', ...(hasSri ? [] : (['sri'] as AddKind[]))];
+  const addGlyph: Record<AddKind, string> = { line: '╱', freeTriangle: '◺', triangle: '▼', star6: '✡', square: '■', polygon: '✴', circle: '○', lotus: '❀', rays: '✳', lattice: '▲', arc: '◠', crescent: '☾', symbol: '卐', free: '✎', grid: '▦', sri: '✡' };
 
   return (
     <>
