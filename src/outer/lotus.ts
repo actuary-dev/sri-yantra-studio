@@ -148,10 +148,34 @@ export function buildLotus(b: LotusBand, r: number, ctx: { ink: string; paper: s
     if (b.vein) strokes.push({ kind: 'path', layer, role: `vein:${i}`, d: segsToCmds(place([veinSeg], axes[i]), false), paint: stroke });
   }
 
-  /* ---- anchors: front row only */
-  const xa = r + 0.47 * height;
+  /* ---- anchors: front row only. A petal is fuller near its foot than near its tip, so a letter half way up
+   *      looks too high: it goes between the petal's centre of area and the middle of its largest circle. */
   const outlinePts = flattenSegs(prof.outline, 64);
-  const rFree = Math.max(0, Math.min(distToPolyline(pt(xa, 0), outlinePts), xa - r));
+  const freeAt = (x: number) => Math.max(0, Math.min(distToPolyline(pt(x, 0), outlinePts), x - r));
+  // the petal as a closed outline: its curve, then back along the base circle
+  const loop = [...outlinePts];
+  for (let k = 1; k < 24; k++) {
+    const a = prof.h - (2 * prof.h * k) / 24;
+    loop.push(pt(r * Math.cos(a), r * Math.sin(a)));
+  }
+  let A = 0, cxSum = 0;
+  for (let i = 0; i < loop.length; i++) {
+    const p = loop[i], q = loop[(i + 1) % loop.length];
+    const c = p.x * q.y - q.x * p.y;
+    A += c;
+    cxSum += (p.x + q.x) * c;
+  }
+  const centroid = Math.abs(A) > 1e-12 ? cxSum / (3 * A) : r + 0.4 * height;
+  // the middle of the largest circle that fits on the axis: the place with the most room for a letter
+  let lo = r, hi = r + height;
+  for (let it = 0; it < 40; it++) {
+    const m1 = lo + (hi - lo) / 3, m2 = hi - (hi - lo) / 3;
+    if (freeAt(m1) < freeAt(m2)) lo = m1;
+    else hi = m2;
+  }
+  // half way between the two looks centred and still leaves room for the letter
+  const xa = Math.max(r + 0.2 * height, Math.min(r + 0.6 * height, (centroid + (lo + hi) / 2) / 2));
+  const rFree = freeAt(xa);
   const order = orderFromBottom(axes);
   const anchors: Anchor[] = order.map((src, index) => {
     const t = (axes[src] * Math.PI) / 180;

@@ -3,7 +3,7 @@
  */
 import type {
   ArcFigure, Band, BhupuraBand, CircleBand, CircleFigure, CrescentFigure, CustomLabel, Design, FreeFigure, SymbolFigure, SymbolName, BeadBand, GridFigure, LabelSet, LatticeFigure, LotusBand, LotusFigure,
-  PolygonFigure, RaysFigure, ShapeFigure, ShapeLock, SriFigure, TextRingBand, TriangleFigure,
+  OrnamentBand, PolygonFigure, RaysFigure, ShapeFigure, ShapeLock, SriFigure, TextRingBand, TriangleFigure,
 } from '../core/types';
 import { shapeFromApexAngle, sriAsTriangles } from '../core/triangle';
 import { createLabelSet, toDevanagariNumber } from '../text';
@@ -28,6 +28,10 @@ export const beadBand = (id: string, count: number, p: Partial<BeadBand> = {}): 
 });
 export const textRingBand = (id: string, text: string, p: Partial<TextRingBand> = {}): TextRingBand => ({
   id, type: 'textRing', visible: true, gap: 0.02, lineMm: 0.35, text, size: 0.07, font: 'tiro', repeat: true, separator: ' ॥ ', inward: false, ...p,
+});
+/** Eight vajras (or tridents, spear heads…) round a ring; by default they take no room, so they sit between the rings and the bhupura. */
+export const ornamentBand = (id: string, p: Partial<OrnamentBand> = {}): OrnamentBand => ({
+  id, type: 'ornament', visible: true, gap: 0.03, lineMm: 0.5, shape: 'cup', count: 8, size: 0.12, width: 0.55, offsetDeg: 0, inward: false, float: false, ...p,
 });
 export const bhupuraBand = (id: string, p: Partial<BhupuraBand> = {}): BhupuraBand => ({
   id, type: 'bhupura', visible: true, gap: 0.07, lineMm: 0.5, lines: 3, spacing: 0.04, gateWidth: 0.3, gateDepth: 0.13, gateFlare: 1.6,

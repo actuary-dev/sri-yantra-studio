@@ -30,6 +30,9 @@ export type IconName =
   | 'bandBeads'
   | 'bandText'
   | 'bandBhupura'
+  | 'bandOrnament'
+  | 'target'
+  | 'grid'
   | 'pin'
   | 'ruler'
   | 'pencil'
@@ -292,6 +295,27 @@ const P: Record<IconName, ReactNode> = {
       <text x="12" y="16" textAnchor="middle" fontSize="10" stroke="none" fill="currentColor" fontFamily="'Tiro Devanagari Sanskrit',serif">
         ॐ
       </text>
+    </>
+  ),
+  bandOrnament: (
+    <>
+      <path d="M12 21V9" />
+      <path d="M6 4c0 4 2 6.5 6 6.5S18 8 18 4" />
+      <path d="M12 9V3.5m0 0-1.6 2.2M12 3.5l1.6 2.2" />
+      <path d="M9.5 15h5" />
+    </>
+  ),
+  target: (
+    <>
+      <circle cx="12" cy="12" r="7.5" />
+      <circle cx="12" cy="12" r="2" fill="currentColor" />
+      <path d="M12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22" />
+    </>
+  ),
+  grid: (
+    <>
+      <path d="M3.5 8h17M3.5 16h17M8 3.5v17M16 3.5v17" strokeDasharray="2.2 2.2" />
+      <circle cx="12" cy="12" r="1.6" fill="currentColor" />
     </>
   ),
   bandBhupura: (

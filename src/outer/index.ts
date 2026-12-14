@@ -8,6 +8,7 @@ import type { Anchor, BeadBand, BhupuraBand, Band, CircleBand, Paint, PathCmd, P
 import { circlePath, polygon } from '../core/path';
 import { buildLotus, normDeg, orderFromBottom } from './lotus';
 import { bhupuraGeometry } from './bhupura';
+import { buildOrnaments } from './ornament';
 import { clamp, fin } from './geom';
 
 export interface OuterContext {
@@ -176,6 +177,16 @@ export function buildBands(bands: Band[], startRadius: number, ctx: OuterContext
         groups.push(g.prims);
         r += height;
         extent = Math.max(extent, r);
+        break;
+      }
+      case 'ornament': {
+        const o = buildOrnaments(b, r, ctx.ink);
+        groups.push(o.prims);
+        anchors.push(...o.anchors);
+        extent = Math.max(extent, o.maxRad);
+        // a floating ring of ornaments leaves the next ring where it would have been without it
+        if (b.float) r = rBefore;
+        else r += o.height;
         break;
       }
       case 'bhupura': {

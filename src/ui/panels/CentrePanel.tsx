@@ -8,7 +8,7 @@ import type {
 import { arcFigure, circleFigure, crescentFigure, freeFigure, gridFigure, latticeFigure, lotusFigure, newId, polygonFigure, raysFigure, sriFigure, shapeFigure, symbolFigure, triangleFigure } from '../../presets';
 import { toDevanagariNumber } from '../../text';
 import { updateDesign as update } from '../store';
-import { chooseTool, setEditorUI, showToast, useEditorUI } from '../runtime';
+import { chooseTool, editorUI, setEditorUI, showToast, useEditorUI } from '../runtime';
 import { convertible, convertPolygon } from '../shapeOps';
 import { ShapeFigureControls, shapeName } from './ShapeFigureControls';
 import { useT, type TFn, type TKey } from '../i18n';
@@ -826,22 +826,23 @@ export function CentrePanel({ design, scene }: PanelProps) {
   const add = (kind: AddKind) => {
     if (kind === 'line') {
       // a line is drawn straight on the drawing: on a phone the panel makes way for it
-      chooseTool('line', isPhone() ? { panel: null } : {});
+      chooseTool('line', { ...(isPhone() ? { panel: null } : {}), lineLook: { ...editorUI.getState().lineLook, guide: false } });
       return;
     }
     const id = newId('f');
     // a new figure starts a little smaller than the smallest one already there, so it is easy to see
     const radii = figures.filter((f): f is PolygonFigure | CircleFigure | SriFigure | LotusFigure | LatticeFigure | ArcFigure | CrescentFigure => 'radius' in f).map((f) => f.radius);
     const r = radii.length ? Math.max(0.12, Math.min(...radii) * 0.6) : 1;
+    // triangles and squares are free shapes, so that they can be dragged, turned and reshaped on the drawing
     const fig: CentreFigure =
       kind === 'triangle'
-        ? polygonFigure(id, 3, { radius: r, rotationDeg: 180, lineMm })
+        ? shapeFigure(id, 'equilateral', r * Math.sqrt(3), { rotationDeg: 180, y: r / 4, lineMm })
         : kind === 'freeTriangle'
-          ? triangleFigure(id, { base: r * 1.2, height: r * 1.5, lineMm })
+          ? shapeFigure(id, 'right', r * 1.2, { h: r * 1.5, lineMm })
         : kind === 'star6'
           ? polygonFigure(id, 6, { step: 2, radius: r, lineMm })
           : kind === 'square'
-            ? polygonFigure(id, 4, { rotationDeg: 45, radius: r, lineMm })
+            ? shapeFigure(id, 'square', r * Math.SQRT2, { rotationDeg: 45, lineMm })
             : kind === 'polygon'
               ? polygonFigure(id, 8, { step: 3, radius: r, lineMm })
               : kind === 'circle'

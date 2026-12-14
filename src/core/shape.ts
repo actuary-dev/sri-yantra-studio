@@ -82,6 +82,38 @@ export function fromTriangle(f: ShapeFigure, A: Pt, B: Pt, C: Pt): ShapeFigure {
   return { ...f, w, h, skew, x: mid.x + (up.x * h) / 2, y: mid.y + (up.y * h) / 2, rotationDeg: Math.atan2(uy, ux) / RAD };
 }
 
+/**
+ * The free shape that draws exactly the triangle P, Q, R, with the strongest lock that holds:
+ * equilateral, isosceles (apex where the two equal sides meet), right-angled, or any triangle.
+ */
+export function shapeFromPoints(base: ShapeFigure, P: Pt, Q: Pt, R: Pt): ShapeFigure {
+  const pts = [P, Q, R];
+  const len = (a: Pt, b: Pt) => Math.hypot(a.x - b.x, a.y - b.y);
+  // side opposite each corner
+  const opp = [len(Q, R), len(P, R), len(P, Q)];
+  const scale = Math.max(...opp, 1e-9);
+  const tol = 1e-7 * scale;
+  const eq = (i: number, j: number) => Math.abs(opp[i] - opp[j]) < tol;
+  if (eq(0, 1) && eq(1, 2)) return normaliseShape(fromTriangle({ ...base, lock: 'equilateral' }, P, Q, R));
+  // isosceles: the apex is the corner whose two sides are equal (the sides opposite the other two corners)
+  for (let i = 0; i < 3; i++) {
+    const j = (i + 1) % 3, k = (i + 2) % 3;
+    if (eq(j, k)) return normaliseShape(fromTriangle({ ...base, lock: 'isosceles' }, pts[i], pts[j], pts[k]));
+  }
+  // right-angled: the right angle goes under the apex, on the base's left
+  for (let i = 0; i < 3; i++) {
+    const A = pts[i], B = pts[(i + 1) % 3], C = pts[(i + 2) % 3];
+    const dot = (B.x - A.x) * (C.x - A.x) + (B.y - A.y) * (C.y - A.y);
+    if (Math.abs(dot) < 1e-7 * scale * scale) {
+      // apex must stand on the "up" side of the base A → far corner
+      const ux = C.x - A.x, uy = C.y - A.y;
+      const up = (B.x - A.x) * uy + (B.y - A.y) * -ux;
+      return normaliseShape(up > 0 ? fromTriangle({ ...base, lock: 'right' }, B, A, C) : fromTriangle({ ...base, lock: 'right' }, C, A, B));
+    }
+  }
+  return normaliseShape(fromTriangle({ ...base, lock: 'free' }, P, Q, R));
+}
+
 /** Turn and scale the whole shape about `pivot` so that the corner `from` lands exactly on `to`. */
 function similarity(f: ShapeFigure, pivot: Pt, from: Pt, to: Pt): ShapeFigure {
   const r0 = Math.hypot(from.x - pivot.x, from.y - pivot.y);
@@ -222,7 +254,8 @@ export function shapeFacts(f: ShapeFigure): { sides: number[]; angles: number[] 
 export const apexAngle = (f: Pick<ShapeFigure, 'w' | 'h'>) => (2 * Math.atan(f.w / 2 / f.h)) / RAD;
 
 export interface ArrangeSpec {
-  mode: 'turn' | 'mirror' | 'row' | 'nest';
+  /** 'gap' = nested copies with every side moved in (or out) by the same distance: an even gap between parallel sides */
+  mode: 'turn' | 'mirror' | 'row' | 'nest' | 'gap';
   /** number of new copies */
   count: number;
   /** turn: degrees between copies */
@@ -235,6 +268,8 @@ export interface ArrangeSpec {
   dy: number;
   /** nest: each copy is this fraction of the previous */
   ratio: number;
+  /** gap: distance between parallel sides of one copy and the next, scene units (negative = growing outward) */
+  gap?: number;
 }
 
 /** The new copies an arrangement makes (ids are left to the caller). */

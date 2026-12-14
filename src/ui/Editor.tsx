@@ -28,6 +28,7 @@ import { readText, targetKey } from './textOps';
 import { ExportSheet, loadExportModule } from './ExportSheet';
 import { HelpSheet } from './HelpSheet';
 import { ArrangeSheet, SelectionBar, useShapeTools } from './ShapeTools';
+import { FitSheet, pickAt } from './FitSheet';
 import {
   copySelection, deleteSelection, duplicateSelection, flipSelection, mirrorSelection, nudgeSelection, pasteClipboard, rotateSelection, selectAllShapes,
 } from './shapeOps';
@@ -83,10 +84,13 @@ export function Editor() {
   const measure = useEditorUI((s) => s.measure);
   const exportOpen = useEditorUI((s) => s.exportOpen);
   const arrangeOpen = useEditorUI((s) => s.arrangeOpen);
+  const fitOpen = useEditorUI((s) => s.fitOpen);
+  const fitPick = useEditorUI((s) => s.fitPick);
   const selCount = useEditorUI((s) => s.sel.length);
   const snapOn = useStudio((s) => s.settings.snap);
   const helpOpen = useEditorUI((s) => s.helpOpen);
   const [renaming, setRenaming] = useState(false);
+  const lastGrid = useRef(10);
   const [topEl, setTopEl] = useState<HTMLElement | null>(null);
   const [tabEl, setTabEl] = useState<HTMLElement | null>(null);
   const topH = useElementHeight(topEl);
@@ -111,7 +115,7 @@ export function Editor() {
   // the colour panel belongs to the colour tool
   const wanted: PanelId | null = panel === 'paint' && tool !== 'paint' ? null : panel;
   const activePanel: PanelId | null = wide ? wanted ?? 'shape' : wanted;
-  const sheetOpen = !wide && wanted !== null && !textEdit && !drawId && !measure && !arrangeOpen;
+  const sheetOpen = !wide && wanted !== null && !textEdit && !drawId && !measure && !arrangeOpen && !fitOpen;
   const keyboard = useKeyboardInset(!!textEdit);
 
   // warm up the export module in the background
@@ -157,6 +161,7 @@ export function Editor() {
         return;
       }
       if (ui.exportOpen || ui.helpOpen) return;
+      if (k === 'escape' && ui.fitPick) { done(); setEditorUI({ fitPick: null }); return; }
       if (k === 'escape' && (ui.textEdit || ui.lineStart || ui.lineSel || ui.picking || ui.erasing)) {
         done();
         finishText();
@@ -211,6 +216,15 @@ export function Editor() {
   const onTap = useCallback(
     (x: number, y: number, s: number) => {
       const ui = editorUI.getState();
+      if (ui.fitPick) {
+        // the fit sheet asked for a place: a crossing or corner, or (for the apex and the base) a line
+        const d = studio.getState().design;
+        const sc = lastGood.current;
+        const pick = d && sc ? pickAt(d, sc, x, y, s, ui.fitPick === 'through') : null;
+        if (!pick) { showToast(t(ui.fitPick === 'through' ? 'fit.nothingPoint' : 'fit.nothingThere'), 'info', 2200); return; }
+        setEditorUI({ fitPicked: { target: ui.fitPick, pick }, fitPick: null });
+        return;
+      }
       if (ui.measure) {
         // measuring: each tap takes the nearest exact corner or crossing when there is one close by
         let near: { x: number; y: number; d: number } | null = null;
@@ -252,13 +266,13 @@ export function Editor() {
       else if (ui.tool === 'text') text.onTap(x, y, s);
       else tools.tapSelect(x, y, s);
     },
-    [anchors, tools, paint, line, text],
+    [anchors, tools, paint, line, text, t],
   );
 
   const dragging = useRef<typeof held | typeof tools | null>(null);
   const dragTest = useCallback(
     (x: number, y: number, s: number) => {
-      const t0 = drawId || measure ? null : held ?? (tool === 'select' ? tools : null);
+      const t0 = drawId || measure || editorUI.getState().fitPick ? null : held ?? (tool === 'select' ? tools : null);
       dragging.current = t0?.dragTest(x, y, s) ? t0 : null;
       return !!dragging.current;
     },
@@ -413,6 +427,21 @@ export function Editor() {
                   )}
                   <button
                     type="button"
+                    className={`float-btn float-btn--round${(design.guides.gridMm ?? 0) > 0 ? ' is-on' : ''}`}
+                    onClick={() => {
+                      const on = !((design.guides.gridMm ?? 0) > 0);
+                      if (!on) lastGrid.current = design.guides.gridMm ?? 10;
+                      studio.getState().update((d) => { d.guides.gridMm = on ? lastGrid.current : 0; });
+                      showToast(on ? t('guides.gridOn', { n: lastGrid.current }) : t('guides.gridOff'), 'info', 1800);
+                    }}
+                    aria-pressed={(design.guides.gridMm ?? 0) > 0}
+                    aria-label={t('guides.toggle')}
+                    title={t('guides.toggle')}
+                  >
+                    <Icon name="grid" size={20} />
+                  </button>
+                  <button
+                    type="button"
                     className={`float-btn float-btn--round${snapOn ? ' is-on' : ''}`}
                     onClick={() => {
                       studio.getState().setSnap(!snapOn);
@@ -435,9 +464,18 @@ export function Editor() {
           </div>
         )}
 
-        {(invalid || drawId || measure || (toolsActive && selCount > 0 && !sheetOpen) || hud) && (
+        {(invalid || drawId || measure || fitPick || (toolsActive && selCount > 0 && !sheetOpen) || hud) && (
           <div className="canvas-banners" style={{ top: topH + 8 }}>
-            {toolsActive && selCount > 0 && !hud && !sheetOpen && (
+            {fitPick && (
+              <div className="banner banner--accent" role="status">
+                <Icon name="target" size={20} />
+                <span>{t(fitPick === 'apex' ? 'fit.bannerApex' : fitPick === 'base' ? 'fit.bannerBase' : 'fit.bannerThrough')}</span>
+                <button type="button" className="text-btn" onClick={() => setEditorUI({ fitPick: null })}>
+                  {t('common.cancel')}
+                </button>
+              </div>
+            )}
+            {toolsActive && selCount > 0 && !hud && !sheetOpen && !fitOpen && (
               <SelectionBar design={design} nearMisses={tools.nearMisses} onFix={tools.fixNow} onEdit={() => setEditorUI({ panel: 'shape', arrangeOpen: false })} />
             )}
             {hud && (
@@ -538,10 +576,11 @@ export function Editor() {
         </>
       )}
 
-      {scene && !sheetOpen && !arrangeOpen && !drawId && (
+      {scene && !sheetOpen && !arrangeOpen && !fitOpen && !drawId && (
         <ToolDock design={design} scene={scene} shaper={shaper} bottom={dockBottom} wide={wide} compact={keyboard > 0} inUse={inUse} onHeight={onDockHeight} />
       )}
       <ArrangeSheet design={design} scene={scene} bottomOffset={wide ? 0 : tabH} topReserve={topH} />
+      <FitSheet design={design} scene={scene} bottomOffset={wide ? 0 : tabH} topReserve={topH} />
       <ExportSheet open={exportOpen} onClose={() => setEditorUI({ exportOpen: false })} design={design} scene={scene} />
       <HelpSheet open={helpOpen} onClose={() => setEditorUI({ helpOpen: false })} />
       <PromptDialog

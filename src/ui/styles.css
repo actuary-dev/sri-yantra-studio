@@ -2956,3 +2956,25 @@ button.card:active,
     gap: 4px;
   }
 }
+
+/* exact numbers in a tool strip */
+.strip-field {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px 2px 8px;
+  border-radius: 12px;
+  background: var(--fill);
+  font-size: 13px;
+  color: var(--label-2);
+  white-space: nowrap;
+}
+
+.strip-field .numfield input {
+  width: 74px;
+}
+
+.strip-field--short .numfield input {
+  width: 62px;
+}

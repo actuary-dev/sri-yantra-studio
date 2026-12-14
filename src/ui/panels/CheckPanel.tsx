@@ -1,10 +1,12 @@
 /** ACCURACY: what nearly-but-not-exactly meets, the symmetry of the figure, the directions of its lines, angle guides. */
 import { useMemo } from 'react';
-import { analyse } from '../../core';
+import { analyse, centreOf } from '../../core';
+import { exactlySet, putShapes, removeFigures, shapesOf, tidyShapes } from '../shapeOps';
+import { showToast } from '../runtime';
 import { updateDesign as update } from '../store';
 import { useT, type TKey } from '../i18n';
 import type { PanelProps } from '../Editor';
-import { Group, Row, Block, Chips } from '../components/List';
+import { Group, Row, Block, Chips, ButtonRow } from '../components/List';
 import { Switch } from '../components/Switch';
 import { Icon } from '../components/Icon';
 
@@ -74,6 +76,7 @@ export function CheckPanel({ design, scene }: PanelProps) {
           </dl>
         </div>
       )}
+      <TidyAll design={design} scene={scene} />
       <Group footer={t('check.hint')}>
         <Row label={t('check.mark')} icon={<span className="dot" style={{ background: '#e67e22' }} />}>
           <Switch label={t('check.mark')} checked={!!design.guides.checks} onChange={(v) => update((d) => { d.guides.checks = v; })} />
@@ -90,5 +93,35 @@ export function CheckPanel({ design, scene }: PanelProps) {
         </Block>
       </Group>
     </>
+  );
+}
+
+/** One button that puts right every slip of the finger in the whole design. */
+function TidyAll({ design, scene }: PanelProps) {
+  const t = useT();
+  const all = useMemo(() => shapesOf(design, centreOf(design).map((f) => f.id)).filter((f) => f.type === 'shape'), [design]);
+  const r = useMemo(() => tidyShapes(all, scene.unitMm, exactlySet(scene, all, new Set(all.map((f) => f.id)))), [all, scene]);
+  if (!r.issues.length) return null;
+  const n = (k: string) => r.issues.filter((i) => i.kind === k).length;
+  const sub = [
+    n('tilt') ? t('tidy.tilt', { n: n('tilt') }) : null,
+    n('centre') ? t('tidy.centre', { n: n('centre') }) : null,
+    n('angle') ? t('tidy.angle', { n: n('angle') }) : null,
+    n('twin') ? t('tidy.twin', { n: n('twin') }) : null,
+  ].filter(Boolean).join(' · ');
+  return (
+    <Group footer={t('tidy.hint')}>
+      <ButtonRow
+        accent
+        icon={<Icon name="sparkle" />}
+        label={t('tidy.all', { n: r.issues.length })}
+        sub={sub}
+        onClick={() => {
+          putShapes(r.shapes);
+          removeFigures(r.remove);
+          showToast(sub, 'success', 3200);
+        }}
+      />
+    </Group>
   );
 }

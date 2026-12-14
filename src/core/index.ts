@@ -11,6 +11,7 @@ export type { Solved } from './solver';
 export { buildFigure } from './arrangement';
 export type { Figure, Cell, Pt, BigTriangle } from './arrangement';
 export * from './shape';
+export * from './fit';
 export { trianglePoints, triangleMetrics, shapeFromApexAngle, shapeFromBaseAngles, shapeFromSides, sriAsTriangles, APEX_ANGLES } from './triangle';
 export type { TriangleMetrics, TriangleKind, TriangleShape } from './triangle';
 export { analyse, angleAt, bearing, lineDirection, EXACT, NEAR } from './analyse';

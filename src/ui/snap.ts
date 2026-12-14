@@ -27,7 +27,7 @@ export interface SnapHit {
 }
 
 const SKIP_LAYERS = new Set(['guides', 'text']);
-const MAX_PAIR_SEGS = 4000;
+const MAX_PAIR_SEGS = 5000;
 
 /** Which figure a prim belongs to ('triangles'/'cells' belong to the Sri Yantra). */
 export function primFigure(layer: string, sriId: string | null): string | null {
@@ -95,7 +95,15 @@ export function collectSnaps(scene: Scene, exclude: Set<string>, sriId: string |
   for (const [a, b] of segs) {
     points.push({ p: a, kind: 'corner' }, { p: b, kind: 'corner' }, { p: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, kind: 'middle' });
   }
-  const all = [...segs, ...axes];
+  // guides: lines and circles to land on, and their crossings with each other and with the drawing
+  const guides: [Pt, Pt][] = [];
+  for (const g of scene.construction?.segs ?? []) {
+    if (exclude.has(g.owner)) continue;
+    guides.push([g.a, g.b]);
+    if (g.owner !== 'grid') points.push({ p: g.a, kind: 'corner' }, { p: g.b, kind: 'corner' }, { p: { x: (g.a.x + g.b.x) / 2, y: (g.a.y + g.b.y) / 2 }, kind: 'middle' });
+  }
+  for (const c of scene.construction?.circles ?? []) circles.push({ c: { x: c.x, y: c.y }, r: c.r });
+  const all = [...segs, ...guides, ...axes];
   if (all.length <= MAX_PAIR_SEGS) {
     const box = all.map(([a, b]) => [Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y)]);
     for (let i = 0; i < all.length; i++)
@@ -108,8 +116,8 @@ export function collectSnaps(scene: Scene, exclude: Set<string>, sriId: string |
     if (circles.length * all.length < 400000)
       for (const c of circles) for (const [a, b] of all) for (const p of segCircle(a, b, c.c, c.r)) points.push({ p, kind: 'crossing' });
   }
-  // the axes are lines to slide along, as well
-  segs.push(...axes);
+  // the guides and the axes are lines to slide along, as well
+  segs.push(...guides, ...axes);
   // de-duplicate, keeping the most specific kind
   const rank: Record<SnapKind, number> = { centre: 0, corner: 1, crossing: 2, middle: 3, line: 4, circle: 5 };
   const uniq = new Map<string, { p: Pt; kind: SnapKind }>();

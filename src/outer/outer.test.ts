@@ -1,3 +1,4 @@
+import { ORNAMENT_ASPECT } from './ornament';
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { buildBands } from './index';
@@ -343,6 +344,38 @@ describe('bhupura', () => {
   });
 });
 
+describe('ornaments', () => {
+  it('eight vajras round the ring, each turned to face outward, taking their length as room', () => {
+    for (const shape of ['cup', 'trishulHead', 'trishul', 'spear', 'vajra'] as const) {
+      const band = { id: 'o', type: 'ornament' as const, visible: true, gap: 0, lineMm: 0.5, shape, count: 8, size: 0.1, width: 0.6, offsetDeg: 0, inward: false, float: false };
+      const res = buildBands([band, { id: 'c', type: 'circle', visible: true, gap: 0, lineMm: 0.5, count: 1, spacing: 0.03 }], 1, ctx);
+      const orn = res.prims.filter((p) => p.layer === 'band:o');
+      expect(orn).toHaveLength(8);
+      const circle = res.prims.find((p) => p.layer === 'band:c');
+      expect(circle && circle.kind === 'circle' && circle.r).toBeCloseTo(1.1, 9);
+      // the top one stays within its length and width
+      const top = orn.find((p) => p.role === 'ornament:0');
+      expect(top?.kind).toBe('path');
+      if (top?.kind === 'path')
+        for (const c of top.d)
+          if (c[0] !== 'Z') {
+            const ys = c.filter((_, i) => i > 0 && i % 2 === 0) as number[];
+            const xs = c.filter((_, i) => i > 0 && i % 2 === 1) as number[];
+            for (const y of ys) { expect(y).toBeLessThanOrEqual(-1 + 1e-9); expect(y).toBeGreaterThanOrEqual(-1.1 - 1e-9); }
+            for (const x of xs) expect(Math.abs(x)).toBeLessThanOrEqual((0.1 * 0.6 * ORNAMENT_ASPECT[shape]) / 2 + 1e-9);
+          }
+      expect(res.anchors.filter((a) => a.group === 'band:o')).toHaveLength(8);
+    }
+  });
+  it('a floating ring takes no room', () => {
+    const band = { id: 'o', type: 'ornament' as const, visible: true, gap: 0.05, lineMm: 0.5, shape: 'trishul' as const, count: 4, size: 0.2, width: 0.6, offsetDeg: 45, inward: true, float: true };
+    const res = buildBands([band, { id: 'c', type: 'circle', visible: true, gap: 0, lineMm: 0.5, count: 1, spacing: 0.03 }], 1, ctx);
+    const circle = res.prims.find((p) => p.layer === 'band:c');
+    expect(circle && circle.kind === 'circle' && circle.r).toBeCloseTo(1, 9);
+    expect(res.extent).toBeGreaterThan(1.24);
+  });
+});
+
 describe('anchors', () => {
   it('lotus: one per front petal, index 0 at the bottom, then anticlockwise (decreasing angle)', () => {
     const res = buildBands([lotusBand('l', 16, { rows: 2 })], 1, ctx);
@@ -356,8 +389,11 @@ describe('anchors', () => {
       expect(a.index).toBe(i);
       expect(angDiff(an[0].outDeg - i * 22.5, a.outDeg)).toBeCloseTo(0, 9);
       expect(a.r).toBeGreaterThan(0);
-      // position along its axis at 47 % of height
-      expect(Math.hypot(a.x, a.y)).toBeCloseTo(1 + 0.47 * 0.22, 9);
+      // on its axis, below half way (a petal is fuller near its foot), all petals alike
+      const up = (Math.hypot(a.x, a.y) - 1) / 0.22;
+      expect(up).toBeGreaterThan(0.3);
+      expect(up).toBeLessThan(0.45);
+      expect(Math.hypot(a.x, a.y)).toBeCloseTo(Math.hypot(an[0].x, an[0].y), 9);
     });
     // second one is to the right of the bottom one (bottom -> right -> top -> left)
     expect(an[1].x).toBeGreaterThan(0);

@@ -97,6 +97,21 @@ function innerPoint(loop: Pt[], holes: Pt[][]): { c: Pt; r: number } {
     w /= pass === 0 ? 6 : 3;
     h /= pass === 0 ? 6 : 3;
   }
+  // squares, oblongs and other even shapes have a whole line of "deepest" points: the centre of area
+  // looks centred, so it is used whenever it has nearly as much room
+  if (!holes.length) {
+    let A = 0, sx = 0, sy = 0;
+    for (let i = 0; i < loop.length; i++) {
+      const p = loop[i], q = loop[(i + 1) % loop.length];
+      const c = p.x * q.y - q.x * p.y;
+      A += c; sx += (p.x + q.x) * c; sy += (p.y + q.y) * c;
+    }
+    if (Math.abs(A) > 1e-14) {
+      const g = { x: sx / (3 * A), y: sy / (3 * A) };
+      const dg = score(g);
+      if (dg >= bestD * 0.85) return { c: g, r: dg };
+    }
+  }
   return { c: best, r: Math.max(bestD, 0) };
 }
 

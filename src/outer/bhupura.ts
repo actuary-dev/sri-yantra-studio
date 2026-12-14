@@ -69,7 +69,7 @@ export function offsetPoly(v: Pt[], d: number): Pt[] {
 
 export function bhupuraGeometry(b: BhupuraBand, h0In: number): BhupuraGeo {
   const h0 = Math.max(1e-6, h0In);
-  const lines = clamp(Math.round(fin(b.lines, 1)), 1, 4);
+  const lines = clamp(Math.round(fin(b.lines, 1)), 1, 15);
   const sp = Math.max(1e-4, fin(b.spacing, 0.04));
   const dmax = (lines - 1) * sp;
   const g = clamp(fin(b.gateWidth, 0.3), 0.02, 0.8) * h0;

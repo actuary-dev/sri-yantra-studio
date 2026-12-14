@@ -1,7 +1,9 @@
 /** RINGS: the enclosures around the triangles, ordered from the centre outwards. */
 import { useState, type ReactNode } from 'react';
-import type { Band, BeadBand, BeadShape, BhupuraBand, CircleBand, FontId, GateStyle, LotusBand, PetalShape, TextRingBand } from '../../core/types';
-import { beadBand, bhupuraBand, circleBand, lotusBand, newId, standardBands, textRingBand } from '../../presets';
+import type { Band, BeadBand, BeadShape, BhupuraBand, CircleBand, FontId, GateStyle, LotusBand, OrnamentBand, OrnamentShape, PetalShape, TextRingBand } from '../../core/types';
+import { ORNAMENT_ASPECT, ornamentLocal } from '../../outer/ornament';
+import { pathToD, transformPath } from '../../core/path';
+import { beadBand, bhupuraBand, circleBand, lotusBand, newId, ornamentBand, standardBands, textRingBand } from '../../presets';
 import { FONT_FILES } from '../../text';
 import { updateDesign as update } from '../store';
 import { useT, type TKey } from '../i18n';
@@ -23,6 +25,7 @@ const ICON: Record<Band['type'], IconName> = {
   beads: 'bandBeads',
   textRing: 'bandText',
   bhupura: 'bandBhupura',
+  ornament: 'bandOrnament',
 };
 
 function updBand<T extends Band>(id: string, fn: (b: T) => void, coalesceKey?: string) {
@@ -74,6 +77,8 @@ function bandName(b: Band, t: (k: TKey, v?: Record<string, string | number>) => 
       return t('band.mantra');
     case 'bhupura':
       return t('band.bhupura');
+    case 'ornament':
+      return t('band.ornamentN', { n: b.count, name: t(`orn.${b.shape}` as TKey) });
   }
 }
 
@@ -350,7 +355,7 @@ function BhupuraControls({ b, unitMm }: EditorProps<BhupuraBand>) {
   return (
     <>
       <Row label={t('rings.lines')}>
-        <Stepper label={t('rings.lines')} value={b.lines} min={1} max={4} onChange={(v) => updBand<BhupuraBand>(b.id, (x) => { x.lines = v; })} />
+        <Stepper label={t('rings.lines')} value={b.lines} min={1} max={15} onChange={(v) => updBand<BhupuraBand>(b.id, (x) => { x.lines = v; })} />
       </Row>
       {b.lines > 1 && (
         <Block>
@@ -412,6 +417,93 @@ function BhupuraControls({ b, unitMm }: EditorProps<BhupuraBand>) {
   );
 }
 
+const ORN_SHAPES: OrnamentShape[] = ['cup', 'trishulHead', 'trishul', 'spear', 'vajra'];
+
+/** A small picture of one ornament, for the shape chips. */
+function OrnamentGlyph({ shape }: { shape: OrnamentShape }) {
+  // drawn pointing up in the icon's 24 × 24 box, as wide for its length as on the drawing
+  const a = 0.55 * ORNAMENT_ASPECT[shape];
+  const L = a > 1 ? 20 / a : 20;
+  const d = pathToD(transformPath(ornamentLocal(shape, L, L * a), [0, -1, 1, 0, 12, 12 + L / 2]), 3);
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+      <path d={d} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function OrnamentControls({ b, unitMm }: EditorProps<OrnamentBand>) {
+  const t = useT();
+  const step = 360 / Math.max(1, b.count);
+  return (
+    <>
+      <Block>
+        <div className="block-label">{t('orn.shape')}</div>
+        <Chips<OrnamentShape>
+          label={t('orn.shape')}
+          value={b.shape}
+          onChange={(v) => updBand<OrnamentBand>(b.id, (x) => { x.shape = v; })}
+          options={ORN_SHAPES.map((s) => ({ value: s, label: <><OrnamentGlyph shape={s} /> {t(`orn.${s}` as TKey)}</>, aria: t(`orn.${s}` as TKey) }))}
+        />
+      </Block>
+      <Row label={t('orn.count')}>
+        <Stepper label={t('orn.count')} value={b.count} min={1} max={64} onChange={(v) => updBand<OrnamentBand>(b.id, (x) => { x.count = v; })} />
+      </Row>
+      <Block>
+        <SliderRow
+          label={t('orn.size')}
+          value={b.size}
+          min={0.02}
+          max={0.5}
+          step={0.002}
+          display={mmOf(b.size, unitMm)}
+          onChange={(v) => updBand<OrnamentBand>(b.id, (x) => { x.size = v; }, 'size')}
+        />
+      </Block>
+      <Block>
+        <SliderRow
+          label={t('orn.width')}
+          value={b.width}
+          min={0.2}
+          max={1.5}
+          step={0.01}
+          display={`${Math.round(b.width * 100)} %`}
+          onChange={(v) => updBand<OrnamentBand>(b.id, (x) => { x.width = v; }, 'width')}
+        />
+      </Block>
+      <Block>
+        <div className="block-label">{t('orn.where')}</div>
+        <Chips<number>
+          label={t('orn.where')}
+          value={Math.abs(b.offsetDeg) < 1e-9 ? 0 : Math.abs(b.offsetDeg - step / 2) < 1e-9 ? step / 2 : null}
+          onChange={(v) => updBand<OrnamentBand>(b.id, (x) => { x.offsetDeg = v; })}
+          options={[
+            { value: 0, label: t('orn.onAxes') },
+            { value: step / 2, label: t('orn.between') },
+          ]}
+        />
+      </Block>
+      <Block>
+        <SliderRow
+          label={t('orn.turn')}
+          value={b.offsetDeg}
+          min={-180}
+          max={180}
+          step={0.5}
+          numeric={{ digits: 2, suffix: '°' }}
+          onChange={(v) => updBand<OrnamentBand>(b.id, (x) => { x.offsetDeg = v; }, 'turn')}
+        />
+      </Block>
+      <Row label={t('orn.inward')}>
+        <Switch label={t('orn.inward')} checked={b.inward} onChange={(v) => updBand<OrnamentBand>(b.id, (x) => { x.inward = v; })} />
+      </Row>
+      <Row label={t('orn.float')} sub={t('orn.floatSub')}>
+        <Switch label={t('orn.float')} checked={b.float} onChange={(v) => updBand<OrnamentBand>(b.id, (x) => { x.float = v; })} />
+      </Row>
+    </>
+  );
+}
+
 function BandControls({ b, unitMm }: EditorProps<Band>) {
   switch (b.type) {
     case 'circle':
@@ -424,6 +516,8 @@ function BandControls({ b, unitMm }: EditorProps<Band>) {
       return <MantraControls b={b} unitMm={unitMm} />;
     case 'bhupura':
       return <BhupuraControls b={b} unitMm={unitMm} />;
+    case 'ornament':
+      return <OrnamentControls b={b} unitMm={unitMm} />;
   }
 }
 
@@ -463,7 +557,9 @@ export function RingsPanel({ design, scene }: PanelProps) {
             ? beadBand(id, 108)
             : type === 'textRing'
               ? textRingBand(id, 'ॐ श्रीं ह्रीं क्लीं')
-              : bhupuraBand(id, { lineMm });
+              : type === 'ornament'
+                ? ornamentBand(id, { lineMm })
+                : bhupuraBand(id, { lineMm });
     update((d) => {
       const bi = d.bands.findIndex((x) => x.type === 'bhupura');
       if (bi >= 0 && type !== 'bhupura') d.bands.splice(bi, 0, band);
@@ -540,7 +636,7 @@ export function RingsPanel({ design, scene }: PanelProps) {
         onClose={() => setAdding(false)}
         title={t('rings.addTitle')}
         cancelLabel={t('common.cancel')}
-        actions={(['circle', 'lotus', 'beads', 'textRing', 'bhupura'] as const).map((type) => ({
+        actions={(['circle', 'lotus', 'beads', 'textRing', 'ornament', 'bhupura'] as const).map((type) => ({
           label: t(`bandType.${type}` as TKey),
           sub: t(`bandType.${type}Sub` as TKey),
           icon: <Icon name={ICON[type]} size={26} strokeWidth={1.5} />,
