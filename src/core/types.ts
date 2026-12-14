@@ -680,6 +680,12 @@ export interface Design {
   updatedAt: number;
   /** finished overall width (outermost edge to outermost edge), millimetres */
   sizeMm: number;
+  /**
+   * true = the overall width stays as it is when rings change, and the centre shrinks or
+   * grows to make room. Absent or false = the centre keeps its size in millimetres and the
+   * overall width follows the rings.
+   */
+  keepWidth?: boolean;
   /** shape of the Sri Yantra figure (used only when `centre` contains one) */
   geometry: GeometrySpec;
   /** the figures at the heart of the yantra, drawn in order (first = underneath) */

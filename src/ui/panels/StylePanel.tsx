@@ -58,6 +58,11 @@ export function StylePanel({ design }: PanelProps) {
           />
         </Block>
       </Group>
+      <Group>
+        <Row label={t('style.keepWidth')} sub={t('style.keepWidthSub')}>
+          <Switch label={t('style.keepWidth')} checked={!!design.keepWidth} onChange={(v) => update((d) => { d.keepWidth = v || undefined; })} />
+        </Row>
+      </Group>
 
       <Group title={t('style.material')}>
         <Block>

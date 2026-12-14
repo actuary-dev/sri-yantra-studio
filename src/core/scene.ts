@@ -129,6 +129,36 @@ export function drawnLines(design: Pick<Design, 'lines'>): DrawnLine[] {
   return (Array.isArray(design.lines) ? design.lines : []).filter((l) => l && [l.ax, l.ay, l.bx, l.by].every(Number.isFinite) && Math.hypot(l.ax - l.bx, l.ay - l.by) > 1e-6);
 }
 
+/** How far the centre figures and drawn lines reach, given how far the rings reach. */
+function figuresExtent(design: Design, centre: CentreFigure[], outerExtent: number): number {
+  let extent = Math.max(1.02, outerExtent);
+  for (const f of centre) {
+    const orbitR = 'orbit' in f && f.orbit && f.orbit.count >= 1 ? Math.max(0, f.orbit.radius) : 0;
+    if (f.type === 'polygon' || f.type === 'sri') extent = Math.max(extent, orbitR + f.radius * 1.01);
+    else if (f.type === 'circle') extent = Math.max(extent, orbitR + f.radius + Math.max(0, f.count - 1) * f.spacing);
+    else if (f.type === 'lotus') extent = Math.max(extent, (f.radius + f.height) * 1.02);
+    else if (f.type === 'rays') extent = Math.max(extent, f.outer);
+    else if (f.type === 'lattice') extent = Math.max(extent, f.radius * 1.01);
+    else if (f.type === 'arc' || f.type === 'crescent') extent = Math.max(extent, orbitR + f.radius * 1.01);
+    else if (f.type === 'symbol') extent = Math.max(extent, orbitR + f.size * 1.45);
+    else if (f.type === 'triangle') { for (const pl of orbitPlacements(f.orbit)) for (const q of trianglePoints(f, pl)) extent = Math.max(extent, Math.hypot(q.x, q.y) * 1.01); }
+    else if (f.type === 'free') for (const q of f.points ?? []) extent = Math.max(extent, Math.hypot(q.x, q.y) * 1.01);
+    else if (f.type === 'shape') for (const q of shapeCorners(f)) extent = Math.max(extent, Math.hypot(q.x, q.y) * 1.01);
+    else if (f.type === 'grid') { const g = gridLayout(f); extent = Math.max(extent, Math.hypot(g.width, g.height) / 2); }
+  }
+  for (const l of drawnLines(design)) if (!l.guide) extent = Math.max(extent, Math.hypot(l.ax, l.ay) * 1.01, Math.hypot(l.bx, l.by) * 1.01);
+  return extent;
+}
+
+/**
+ * Half the width of the square the whole drawing fits in, in scene units (the
+ * circle the centre figures are drawn in has radius 1). `sizeMm` is this square's width.
+ */
+export function extentOf(design: Design): number {
+  const outer = buildBands(design.bands, 1, { ink: '#000', paper: '#fff', filled: false });
+  return figuresExtent(design, centreOf(design).filter((f) => f.visible), outer.extent);
+}
+
 export function buildScene(design: Design, shaper?: Shaper): Scene {
   const ink = design.style.ink;
   const paper = design.style.paper;
@@ -144,26 +174,11 @@ export function buildScene(design: Design, shaper?: Shaper): Scene {
   const fig = unitFig && sriSpec ? scaleFigure(unitFig, Math.max(0.05, sriSpec.radius)) : null;
 
   const outer = buildBands(design.bands, 1, { ink, paper, filled: anyFill });
-  let extent = Math.max(1.02, outer.extent);
-  for (const f of centre) {
-    const orbitR = 'orbit' in f && f.orbit && f.orbit.count >= 1 ? Math.max(0, f.orbit.radius) : 0;
-    if (f.type === 'polygon' || f.type === 'sri') extent = Math.max(extent, orbitR + f.radius * 1.01);
-    else if (f.type === 'circle') extent = Math.max(extent, orbitR + f.radius + Math.max(0, f.count - 1) * f.spacing);
-    else if (f.type === 'lotus') extent = Math.max(extent, (f.radius + f.height) * 1.02);
-    else if (f.type === 'rays') extent = Math.max(extent, f.outer);
-    else if (f.type === 'lattice') extent = Math.max(extent, f.radius * 1.01);
-    else if (f.type === 'arc' || f.type === 'crescent') extent = Math.max(extent, orbitR + f.radius * 1.01);
-    else if (f.type === 'symbol') extent = Math.max(extent, orbitR + f.size * 1.45);
-    else if (f.type === 'triangle') { for (const pl of orbitPlacements(f.orbit)) for (const q of trianglePoints(f, pl)) extent = Math.max(extent, Math.hypot(q.x, q.y) * 1.01); }
-    else if (f.type === 'free') for (const q of f.points ?? []) extent = Math.max(extent, Math.hypot(q.x, q.y) * 1.01);
-    else if (f.type === 'shape') for (const q of shapeCorners(f)) extent = Math.max(extent, Math.hypot(q.x, q.y) * 1.01);
-    else if (f.type === 'grid') { const g = gridLayout(f); extent = Math.max(extent, Math.hypot(g.width, g.height) / 2); }
-  }
+  const extent = figuresExtent(design, centre, outer.extent);
   const all = drawnLines(design);
   // guides are construction lines: they never print, never divide a space and never change the size of the drawing
   const drawn = all.filter((l) => !l.guide);
   const guideLines = all.filter((l) => l.guide);
-  for (const l of drawn) extent = Math.max(extent, Math.hypot(l.ax, l.ay) * 1.01, Math.hypot(l.bx, l.by) * 1.01);
   const unitMm = design.sizeMm / (2 * extent);
   const mm = (v: number) => v / unitMm; // mm → scene units
 

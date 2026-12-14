@@ -1,6 +1,7 @@
 export * from './types';
 export * from './path';
-export { buildScene, checkGeometry, centreOf, drawnCopies, drawnLines } from './scene';
+export { buildScene, checkGeometry, centreOf, drawnCopies, drawnLines, extentOf } from './scene';
+export * from './size';
 export * from './parts';
 export * from './paint';
 export { arrange } from './planar';
