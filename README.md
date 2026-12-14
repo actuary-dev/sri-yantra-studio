@@ -13,6 +13,9 @@ engraving (DXF, SVG) and large-format printing (PDF, PNG).
   corners that stop just off a line or circle, with the gap in millimetres. Also symmetry,
   line directions, angle guide lines and a ruler that reads any length or angle on the drawing.
 * **Rings:** circles, lotus rings, bead rings, mantra rings, the bhupura with its gates.
+* **True millimetres:** the centre, the guides and every length keep their size when rings
+  change; the overall width grows or shrinks instead (or hold the width, if you prefer).
+  Set the centre circle to an exact width and the rings keep theirs around it.
 * **Colour:** tap any small triangle, petal or other closed space to colour it alone, with
   its left–right twin, or with every part that matches. Plain, fading, glowing, lined, meshed
   or dotted fills; an inner border; nine colour families, or any colour. Lines can be styled

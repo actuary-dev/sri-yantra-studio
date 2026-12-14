@@ -357,7 +357,7 @@ export const en = {
 
   'style.size': 'Finished size',
   'style.sizeAria': 'Overall width in millimetres',
-  'style.sizeHint': 'The width of the whole yantra on the finished piece. Line weights are real millimetres at this size.',
+  'style.sizeHint': 'The width of the whole yantra on the finished piece. Typing a new width makes everything bigger or smaller together. Line weights are real millimetres.',
   'style.quickSizes': 'Common sizes',
   'style.material': 'Material look',
   'style.ink': 'Line colour',
@@ -879,6 +879,10 @@ export const en = {
   'arr.inward': 'Inside',
   'arr.outward': 'Around',
   'orn.cup': 'Vajra (V)',
+  'rings.centre': 'Centre circle',
+  'rings.centreHint': 'Width of the circle that holds the figures in the middle. They grow or shrink with it; every ring keeps its width in millimetres, and the whole yantra grows or shrinks around it.',
+  'style.keepWidth': 'Keep this width when rings change',
+  'style.keepWidthSub': 'Off: the centre, the guides and every length stay the same in millimetres, and the width follows the rings.',
 } as const;
 
 export type TKey = keyof typeof en;
@@ -1238,7 +1242,7 @@ export const hi: Record<TKey, string> = {
 
   'style.size': 'तैयार आकार',
   'style.sizeAria': 'कुल चौड़ाई मिलीमीटर में',
-  'style.sizeHint': 'तैयार यन्त्र की पूरी चौड़ाई। रेखा की मोटाई इसी आकार पर वास्तविक मिलीमीटर में है।',
+  'style.sizeHint': 'तैयार यन्त्र की पूरी चौड़ाई। नई चौड़ाई लिखने से सब कुछ एक साथ बड़ा या छोटा होता है। रेखा की मोटाई वास्तविक मिलीमीटर में है।',
   'style.quickSizes': 'प्रचलित आकार',
   'style.material': 'धातु / पत्र का रूप',
   'style.ink': 'रेखाओं का रंग',
@@ -1760,6 +1764,10 @@ export const hi: Record<TKey, string> = {
   'arr.inward': 'भीतर',
   'arr.outward': 'बाहर',
   'orn.cup': 'वज्र (V)',
+  'rings.centre': 'केन्द्र का वृत्त',
+  'rings.centreHint': 'बीच की आकृतियों वाले वृत्त की चौड़ाई। आकृतियाँ इसके साथ बढ़ती या घटती हैं; हर वलय की चौड़ाई मिलीमीटर में वही रहती है, और पूरा यन्त्र इसके चारों ओर बढ़ता या घटता है।',
+  'style.keepWidth': 'वलय बदलने पर यही चौड़ाई रखें',
+  'style.keepWidthSub': 'बन्द: केन्द्र, सहायक रेखाएँ और हर लम्बाई मिलीमीटर में वही रहती हैं, और चौड़ाई वलयों के साथ बदलती है।',
 };
 
 const DICTS: Record<Lang, Record<TKey, string>> = { en, hi };

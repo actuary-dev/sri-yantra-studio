@@ -6,6 +6,7 @@ import { pathToD, transformPath } from '../../core/path';
 import { beadBand, bhupuraBand, circleBand, lotusBand, newId, ornamentBand, standardBands, textRingBand } from '../../presets';
 import { FONT_FILES } from '../../text';
 import { updateDesign as update } from '../store';
+import { setCentreSize } from '../../core/size';
 import { useT, type TKey } from '../i18n';
 import type { PanelProps } from '../Editor';
 import { Group, Row, Block, Chips, ButtonRow } from '../components/List';
@@ -87,8 +88,6 @@ interface EditorProps<T extends Band> {
   unitMm: number;
 }
 
-const mmOf = (v: number, unitMm: number) => `${(v * unitMm).toFixed(1)} mm`;
-
 function CommonControls({ b, unitMm }: EditorProps<Band>) {
   const t = useT();
   return (
@@ -100,7 +99,7 @@ function CommonControls({ b, unitMm }: EditorProps<Band>) {
           min={0}
           max={0.3}
           step={0.001}
-          display={mmOf(b.gap, unitMm)}
+          numeric={{ digits: 2, suffix: 'mm', scale: unitMm }}
           onChange={(v) => updBand(b.id, (x) => { x.gap = v; }, 'gap')}
         />
       </Block>
@@ -135,7 +134,7 @@ function CircleControls({ b, unitMm }: EditorProps<CircleBand>) {
             min={0.005}
             max={0.12}
             step={0.001}
-            display={mmOf(b.spacing, unitMm)}
+            numeric={{ digits: 2, suffix: 'mm', scale: unitMm }}
             onChange={(v) => updBand<CircleBand>(b.id, (x) => { x.spacing = v; }, 'spacing')}
           />
         </Block>
@@ -187,7 +186,7 @@ function LotusControls({ b, unitMm }: EditorProps<LotusBand>) {
           min={0.04}
           max={0.5}
           step={0.002}
-          display={mmOf(b.height, unitMm)}
+          numeric={{ digits: 2, suffix: 'mm', scale: unitMm }}
           onChange={(v) => updBand<LotusBand>(b.id, (x) => { x.height = v; }, 'height')}
         />
       </Block>
@@ -262,7 +261,7 @@ function BeadControls({ b, unitMm }: EditorProps<BeadBand>) {
           min={0.004}
           max={0.05}
           step={0.0005}
-          display={mmOf(b.size * 2, unitMm)}
+          numeric={{ digits: 2, suffix: 'mm', scale: 2 * unitMm }}
           onChange={(v) => updBand<BeadBand>(b.id, (x) => { x.size = v; }, 'size')}
         />
       </Block>
@@ -307,7 +306,7 @@ function MantraControls({ b, unitMm }: EditorProps<TextRingBand>) {
           min={0.02}
           max={0.2}
           step={0.001}
-          display={mmOf(b.size, unitMm)}
+          numeric={{ digits: 2, suffix: 'mm', scale: unitMm }}
           onChange={(v) => updBand<TextRingBand>(b.id, (x) => { x.size = v; }, 'size')}
         />
       </Block>
@@ -365,7 +364,7 @@ function BhupuraControls({ b, unitMm }: EditorProps<BhupuraBand>) {
             min={0.01}
             max={0.1}
             step={0.001}
-            display={mmOf(b.spacing, unitMm)}
+            numeric={{ digits: 2, suffix: 'mm', scale: unitMm }}
             onChange={(v) => updBand<BhupuraBand>(b.id, (x) => { x.spacing = v; }, 'spacing')}
           />
         </Block>
@@ -397,7 +396,7 @@ function BhupuraControls({ b, unitMm }: EditorProps<BhupuraBand>) {
           min={0}
           max={0.4}
           step={0.002}
-          display={mmOf(b.gateDepth, unitMm)}
+          numeric={{ digits: 2, suffix: 'mm', scale: unitMm }}
           onChange={(v) => updBand<BhupuraBand>(b.id, (x) => { x.gateDepth = v; }, 'gd')}
         />
       </Block>
@@ -456,7 +455,7 @@ function OrnamentControls({ b, unitMm }: EditorProps<OrnamentBand>) {
           min={0.02}
           max={0.5}
           step={0.002}
-          display={mmOf(b.size, unitMm)}
+          numeric={{ digits: 2, suffix: 'mm', scale: unitMm }}
           onChange={(v) => updBand<OrnamentBand>(b.id, (x) => { x.size = v; }, 'size')}
         />
       </Block>
@@ -576,6 +575,20 @@ export function RingsPanel({ design, scene }: PanelProps) {
   return (
     <>
       <p className="panel-intro">{t('rings.intro')}</p>
+      <Group footer={t('rings.centreHint')}>
+        <Block>
+          <SliderRow
+            label={t('rings.centre')}
+            value={2 * scene.unitMm}
+            min={10}
+            max={2000}
+            step={0.1}
+            log
+            numeric={{ digits: 1, suffix: 'mm' }}
+            onChange={(v) => update((d) => setCentreSize(d, v), { coalesceKey: 'centre-size' })}
+          />
+        </Block>
+      </Group>
       <Group>
         {bands.length === 0 && <div className="row muted">{t('rings.none')}</div>}
         {bands.map((b, i) => {

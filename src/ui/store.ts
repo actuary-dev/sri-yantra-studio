@@ -5,6 +5,8 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import { useStore } from 'zustand';
 import type { Design } from '../core/types';
+import { extentOf } from '../core/scene';
+import { heldSize } from '../core/size';
 import type { ExportOptions } from '../export';
 
 export type Lang = 'en' | 'hi';
@@ -168,6 +170,27 @@ export function safeLocalStorage(): KVStorage | null {
 
 const clone = <T,>(v: T): T => structuredClone(v);
 
+/** How far each design in the history reaches (designs are never changed once stored). */
+const reach = new WeakMap<Design, number>();
+function extentCached(d: Design): number {
+  let e = reach.get(d);
+  if (e === undefined) {
+    e = extentOf(d);
+    reach.set(d, e);
+  }
+  return e;
+}
+
+/** After an edit: keep a millimetre a millimetre, by letting the overall width follow the rings. */
+function holdScale(before: Design, after: Design): void {
+  if (after.keepWidth || after.sizeMm !== before.sizeMm) return;
+  try {
+    after.sizeMm = heldSize(before, after, extentCached(before), extentOf(after));
+  } catch {
+    /* a drawing that cannot be measured keeps its width */
+  }
+}
+
 export function createStudioStore(options: StudioStoreOptions = {}): StudioStore {
   const storage = options.storage ?? null;
   const autosaveMs = options.autosaveMs ?? 500;
@@ -228,6 +251,7 @@ export function createStudioStore(options: StudioStoreOptions = {}): StudioStore
         if (!cur) return;
         const draft = clone(cur);
         recipe(draft);
+        holdScale(cur, draft);
         draft.updatedAt = now();
         const t = now();
         const key = opts?.coalesceKey ?? null;
