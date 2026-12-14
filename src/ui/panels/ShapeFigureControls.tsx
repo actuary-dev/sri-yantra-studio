@@ -22,6 +22,7 @@ function put(f: ShapeFigure, patch: Partial<ShapeFigure>, key?: string) {
 }
 
 export function shapeName(f: ShapeFigure, t: (k: TKey) => string): string {
+  if (f.label) return f.label;
   const kind = t(`lock.${f.lock}` as TKey);
   if (!isTriangle(f)) return near(f.rotationDeg % 90, 45) && f.lock === 'square' ? t('lock.diamond') : kind;
   const dir = near(f.rotationDeg, 0) ? ' ▲' : near(f.rotationDeg, 180) ? ' ▼' : near(f.rotationDeg, 90) ? ' ▶' : near(f.rotationDeg, -90) ? ' ◀' : '';
@@ -182,6 +183,11 @@ export function ShapeFigureControls({ f, unitMm }: { f: ShapeFigure; unitMm: num
         <button type="button" className="pill-btn" onClick={() => setEditorUI({ arrangeOpen: true, sel: [f.id] })}>
           <Icon name="copies" size={18} /> {t('sel.copies')}
         </button>
+        {tri && (
+          <button type="button" className="pill-btn" onClick={() => setEditorUI({ fitOpen: true, arrangeOpen: false, sel: [f.id], ...(typeof window !== 'undefined' && window.matchMedia && !window.matchMedia('(min-width: 900px)').matches ? { panel: null } : {}) })}>
+            <Icon name="target" size={18} /> {t('sel.fit')}
+          </button>
+        )}
       </div>
       <p className="row-hint" style={{ margin: '4px 16px 10px' }}>
         {t('shapeF.facts', {

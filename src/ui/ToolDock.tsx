@@ -3,14 +3,17 @@
  * belongs to the tool in hand. Everything else stays out of sight until asked for.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { Dash, Design, FontId, Scene } from '../core/types';
+import type { Dash, Design, DrawnLine, FontId, Scene } from '../core/types';
 import { lightness } from '../core';
 import { FONT_FILES, QUICK_INSERTS, type Shaper } from '../text';
 import { studio, useStudio } from './store';
-import { chooseTool, setBrush, setEditorUI, useEditorUI, type PaintTarget, type Reach, type ToolId } from './runtime';
+import { chooseTool, setBrush, setEditorUI, showToast, useEditorUI, type PaintTarget, type Reach, type ToolId } from './runtime';
 import { paletteOf } from './palettes';
 import { neighbour, readText, removeText, targetKey, writeText, type TextPatch } from './textOps';
 import { deleteLine, updateLines } from './LineTool';
+import { extended, lineFacts, parallelCopies, throughCentre, withAngle, withLength, withOffset } from './lineOps';
+import { newId } from '../presets';
+import { NumberField } from './components/NumberField';
 import { editText, finishText } from './TextTool';
 import { useT } from './i18n';
 import { useMediaQuery } from './hooks';
@@ -158,15 +161,35 @@ function LineStrip({ design, scene }: { design: Design; scene: Scene }) {
   const start = useEditorUI((s) => s.lineStart);
   const look = useEditorUI((s) => s.lineLook);
   const [colors, setColors] = useState(false);
+  const [exact, setExact] = useState(false);
+  const [copies, setCopies] = useState({ n: 3, gapMm: 10, sides: 'both' as 'both' | 'left' | 'right' });
   const line = sel ? (design.lines ?? []).find((l) => l.id === sel) : undefined;
   const cur = line
-    ? { lineMm: line.lineMm, color: line.color ?? null, dash: line.dash ?? ('solid' as Dash), repeat: line.repeat, mirror: !!line.mirror }
+    ? { lineMm: line.lineMm, color: line.color ?? null, dash: line.dash ?? ('solid' as Dash), repeat: line.repeat, mirror: !!line.mirror, guide: !!line.guide }
     : { ...look, lineMm: look.lineMm ?? design.triangles.lineMm };
+  const u = scene.unitMm;
+  /** Replace the picked line's ends (as one step that can be undone). */
+  const reshape = (fn: (l: DrawnLine) => DrawnLine) => {
+    if (!line) return;
+    const n = fn(line);
+    updateLines(scene, (d) => {
+      const l = (d.lines ?? []).find((q) => q.id === line.id);
+      if (l) Object.assign(l, { ax: n.ax, ay: n.ay, bx: n.bx, by: n.by });
+    });
+  };
+  const addParallel = () => {
+    if (!line) return;
+    const made = parallelCopies(line, copies.n, copies.gapMm / u, copies.sides).map((c) => ({ ...c, id: newId('l') }));
+    if (!made.length) return;
+    updateLines(scene, (d) => { d.lines = [...(d.lines ?? []), ...made]; });
+    showToast(t('line.parallelMade', { n: made.length }), 'success', 2200);
+  };
+  const facts = line ? lineFacts(line) : null;
   const set = (p: Partial<typeof cur>, key?: string) => {
     // what is chosen here is also how the next line will look
     setEditorUI({ lineLook: { ...look, ...p } });
     if (!line) return;
-    const again = p.repeat !== undefined || p.mirror !== undefined;
+    const again = p.repeat !== undefined || p.mirror !== undefined || p.guide !== undefined;
     updateLines(
       again ? scene : null,
       (d) => {
@@ -237,6 +260,71 @@ function LineStrip({ design, scene }: { design: Design; scene: Scene }) {
           <span>{t('line.mirror')}</span>
         </button>
       </div>
+      <div className="strip-row">
+        <button type="button" className={`reach-btn${cur.guide ? ' is-on' : ''}`} aria-pressed={cur.guide} onClick={() => set({ guide: !cur.guide })} title={t('line.guideSub')}>
+          <Icon name="grid" size={18} />
+          <span>{t('line.guide')}</span>
+        </button>
+        <span className="strip-space" />
+        {line && (
+          <button type="button" className={`reach-btn${exact ? ' is-on' : ''}`} aria-expanded={exact} onClick={() => setExact(!exact)}>
+            <Icon name="ruler" size={18} />
+            <span>{t('line.exact')}</span>
+          </button>
+        )}
+      </div>
+      {line && exact && facts && (
+        <>
+          <div className="strip-row strip-row--scroll">
+            <label className="strip-field">
+              <span>{t('line.length')}</span>
+              <NumberField label={t('line.length')} value={facts.length * u} min={0.1} max={5000} digits={2} suffix="mm" onChange={(v) => reshape((l) => withLength(l, v / u))} />
+            </label>
+            <label className="strip-field">
+              <span>{t('line.angle')}</span>
+              <NumberField label={t('line.angle')} value={((facts.angle % 360) + 360) % 360} min={-360} max={360} digits={3} suffix="°" onChange={(v) => reshape((l) => withAngle(l, v))} />
+            </label>
+            <label className="strip-field">
+              <span>{t('line.fromCentre')}</span>
+              <NumberField
+                label={t('line.fromCentre')}
+                value={Math.abs(facts.offset) * u}
+                min={0}
+                max={5000}
+                digits={2}
+                suffix="mm"
+                onChange={(v) => reshape((l) => withOffset(l, (facts.offset < 0 ? -1 : 1) * (v / u)))}
+              />
+            </label>
+          </div>
+          <div className="strip-row strip-row--scroll">
+            <button type="button" className="reach-btn" onClick={() => reshape((l) => extended(l, scene.extent))}>{t('line.extend')}</button>
+            <button type="button" className="reach-btn" onClick={() => reshape(throughCentre)}>{t('line.throughCentre')}</button>
+            <button type="button" className="reach-btn" onClick={() => reshape((l) => withAngle(l, 0))}>―</button>
+            <button type="button" className="reach-btn" onClick={() => reshape((l) => withAngle(l, 90))}>|</button>
+          </div>
+          <div className="strip-row strip-row--scroll">
+            <span className="strip-label">{t('line.parallel')}</span>
+            <div className="mini-step" role="group" aria-label={t('line.parallelCount')}>
+              <button type="button" className="dock-btn" disabled={copies.n <= 1} onClick={() => setCopies({ ...copies, n: copies.n - 1 })} aria-label={`${t('line.parallelCount')} −`}>−</button>
+              <output>{copies.n}×</output>
+              <button type="button" className="dock-btn" disabled={copies.n >= 40} onClick={() => setCopies({ ...copies, n: copies.n + 1 })} aria-label={`${t('line.parallelCount')} +`}>+</button>
+            </div>
+            <label className="strip-field strip-field--short">
+              <NumberField label={t('line.parallelGap')} value={copies.gapMm} min={0.1} max={2000} digits={2} suffix="mm" onChange={(v) => setCopies({ ...copies, gapMm: v })} />
+            </label>
+            <button
+              type="button"
+              className="reach-btn"
+              onClick={() => setCopies({ ...copies, sides: copies.sides === 'both' ? 'left' : copies.sides === 'left' ? 'right' : 'both' })}
+              title={t('line.parallelSides')}
+            >
+              {copies.sides === 'both' ? '⇅' : copies.sides === 'left' ? '↑' : '↓'}
+            </button>
+            <button type="button" className="reach-btn is-on" onClick={addParallel}>{t('common.add')}</button>
+          </div>
+        </>
+      )}
     </div>
   );
 }

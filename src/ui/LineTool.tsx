@@ -109,7 +109,7 @@ export function useLineTool({ design, scene, active }: { design: Design; scene: 
     const l = editorUI.getState().lineLook;
     const id = newId('l');
     updateLines(scene, (d) => {
-      d.lines = [...(d.lines ?? []), { id, ax: a.x, ay: a.y, bx: b.x, by: b.y, repeat: l.repeat, ...(l.mirror ? { mirror: true } : {}), lineMm: l.lineMm ?? d.triangles.lineMm, ...(l.color ? { color: l.color } : {}), ...(l.dash !== 'solid' ? { dash: l.dash } : {}) }];
+      d.lines = [...(d.lines ?? []), { id, ax: a.x, ay: a.y, bx: b.x, by: b.y, repeat: l.repeat, ...(l.mirror ? { mirror: true } : {}), lineMm: l.lineMm ?? d.triangles.lineMm, ...(l.color ? { color: l.color } : {}), ...(l.dash !== 'solid' ? { dash: l.dash } : {}), ...(l.guide ? { guide: true } : {}) }];
     });
     setEditorUI({ lineSel: id, lineStart: null });
   }, [scene]);
@@ -225,7 +225,7 @@ export function useLineTool({ design, scene, active }: { design: Design; scene: 
     return (
       <g pointerEvents="none">
         {copies.map(([a, b], i) => (
-          <line key={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={look.color ?? 'var(--accent)'} strokeWidth={Math.max(mm / unitMm, 2 / s)} strokeLinecap="round" opacity={i === 0 ? 1 : 0.55} />
+          <line key={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={look.guide ? '#2f80ed' : look.color ?? 'var(--accent)'} strokeWidth={look.guide ? 1.6 / s : Math.max(mm / unitMm, 2 / s)} strokeDasharray={look.guide ? `${6 / s} ${4 / s}` : undefined} strokeLinecap="round" opacity={i === 0 ? 1 : 0.55} />
         ))}
         {picked && drawnCopies(picked).map(([a, b], i) => (
           <line key={`p${i}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="var(--accent)" strokeWidth={(i === 0 ? 5 : 3) / s} strokeLinecap="round" opacity={i === 0 ? 0.35 : 0.2} />

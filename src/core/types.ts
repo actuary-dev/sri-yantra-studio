@@ -225,7 +225,7 @@ export type GateStyle = 'classic' | 'plain' | 'stepped';
 
 export interface BhupuraBand extends BandBase {
   type: 'bhupura';
-  /** number of parallel lines (1–4); tradition uses 3 */
+  /** number of parallel lines (1–15); tradition uses 3 */
   lines: number;
   /** spacing between the lines, scene units */
   spacing: number;
@@ -239,7 +239,28 @@ export interface BhupuraBand extends BandBase {
   fill: string | null;
 }
 
-export type Band = CircleBand | LotusBand | BeadBand | TextRingBand | BhupuraBand;
+/** Weapons and marks set around a ring: the eight vajras, tridents, spear heads. */
+/** cup = the V-shaped vajra of the Sri Yantra's bhupura · trishulHead = U trident · vajra = double vajra (thunderbolt) */
+export type OrnamentShape = 'cup' | 'trishulHead' | 'trishul' | 'spear' | 'vajra';
+
+export interface OrnamentBand extends BandBase {
+  type: 'ornament';
+  shape: OrnamentShape;
+  /** how many, evenly round the ring (1–64); eight is traditional */
+  count: number;
+  /** length of each one, from the ring outward, scene units */
+  size: number;
+  /** width as a fraction of the length (0.2–1.5) */
+  width: number;
+  /** where the first one stands: 0 = straight up, degrees clockwise */
+  offsetDeg: number;
+  /** point towards the centre instead of away from it */
+  inward: boolean;
+  /** takes no room: the rings after it are placed as if it were not there (so it can sit in the corners of the bhupura) */
+  float: boolean;
+}
+
+export type Band = CircleBand | LotusBand | BeadBand | TextRingBand | BhupuraBand | OrnamentBand;
 
 /* --------------------------------------------------------- centre figures */
 
@@ -481,6 +502,8 @@ export type ShapeLock = 'equilateral' | 'isosceles' | 'right' | 'free' | 'square
  */
 export interface ShapeFigure extends FigureBase {
   type: 'shape';
+  /** shown in the list instead of the generic name */
+  label?: string;
   lock: ShapeLock;
   x: number;
   y: number;
@@ -635,6 +658,8 @@ export interface DrawnLine {
   lineMm: number;
   color?: string | null;
   dash?: Dash;
+  /** a guide (construction line): shown faintly while designing, things snap to it, never printed or exported, divides nothing */
+  guide?: boolean;
 }
 
 export interface TextSpec {
@@ -701,6 +726,12 @@ export interface Design {
     radialDeg?: number;
     /** ring every place where lines or corners nearly, but not exactly, meet */
     checks?: boolean;
+    /** guide lines every this many millimetres from the centre (0 or absent = none) */
+    gridMm?: number;
+    /** which guide lines: across (horizontal), up and down (vertical), or both */
+    gridDir?: 'both' | 'h' | 'v';
+    /** guide circles every this many millimetres from the centre (0 or absent = none) */
+    ringMm?: number;
   };
 }
 
@@ -760,6 +791,8 @@ export interface Scene {
   rounds: { x: number; y: number; r: number }[];
   /** the drawing before single areas and lines were coloured (what parts.ts takes apart) */
   linework: Prim[];
+  /** guide lines and circles (never printed): things snap to them and to where they cross the drawing */
+  construction?: { segs: SceneLine[]; circles: { x: number; y: number; r: number }[] };
   ink: string;
   paper: string;
 }

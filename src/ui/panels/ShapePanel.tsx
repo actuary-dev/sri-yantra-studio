@@ -5,7 +5,9 @@ import type { GeometrySpec, Goal } from '../../core/types';
 import { updateDesign as update } from '../store';
 import { useT } from '../i18n';
 import type { PanelProps } from '../Editor';
-import { Group, Row, Block } from '../components/List';
+import { Group, Row, Block, Chips, ButtonRow } from '../components/List';
+import { NumberField } from '../components/NumberField';
+import { chooseTool, editorUI, setEditorUI } from '../runtime';
 import { Segmented } from '../components/Segmented';
 import { SliderRow } from '../components/SliderRow';
 import { Stepper } from '../components/Stepper';
@@ -374,6 +376,74 @@ export function BinduGuides({ design, scene }: PanelProps) {
           <Switch label={t('shape.axes')} checked={design.guides.axes} onChange={(v) => update((d) => { d.guides.axes = v; })} />
         </Row>
       </Group>
+      <GuideLines design={design} scene={scene} />
     </>
+  );
+}
+
+const GRID_STEPS = [0, 5, 10, 15, 20, 25];
+const RING_STEPS = [0, 5, 10, 15, 20];
+
+/**
+ * Guide lines at an exact spacing from the centre, guide circles, and single guide lines:
+ * bases, sides and corners snap onto them and onto where they cross the drawing. Never printed.
+ */
+export function GuideLines({ design }: PanelProps) {
+  const t = useT();
+  const g = design.guides;
+  const gridMm = Number(g.gridMm) || 0;
+  const ringMm = Number(g.ringMm) || 0;
+  const guideCount = (design.lines ?? []).filter((l) => l.guide).length;
+  const drawGuide = () => {
+    setEditorUI({ lineLook: { ...editorUI.getState().lineLook, guide: true }, lineSel: null, lineStart: null });
+    const phone = typeof window !== 'undefined' && !!window.matchMedia && !window.matchMedia('(min-width: 900px)').matches;
+    chooseTool('line', phone ? { panel: null } : {});
+  };
+  return (
+    <Group title={t('guides.title')} footer={t('guides.hint')}>
+      <Block>
+        <div className="block-label">{t('guides.every')}</div>
+        <Chips<number>
+          label={t('guides.every')}
+          value={GRID_STEPS.includes(gridMm) ? gridMm : null}
+          onChange={(v) => update((d) => { d.guides.gridMm = v; })}
+          options={GRID_STEPS.map((v) => ({ value: v, label: v ? `${v} mm` : t('guides.off') }))}
+        />
+      </Block>
+      <Row label={t('guides.everyExact')}>
+        <NumberField label={t('guides.everyExact')} value={gridMm} min={0} max={500} digits={2} suffix="mm" onChange={(v) => update((d) => { d.guides.gridMm = v; })} />
+      </Row>
+      {gridMm > 0 && (
+        <Block>
+          <Segmented<'both' | 'h' | 'v'>
+            label={t('guides.dir')}
+            value={g.gridDir ?? 'both'}
+            onChange={(v) => update((d) => { d.guides.gridDir = v; })}
+            options={[
+              { value: 'h', label: `― ${t('guides.across')}` },
+              { value: 'v', label: `| ${t('guides.upDown')}` },
+              { value: 'both', label: `┼ ${t('guides.both')}` },
+            ]}
+          />
+        </Block>
+      )}
+      <Block>
+        <div className="block-label">{t('guides.rings')}</div>
+        <Chips<number>
+          label={t('guides.rings')}
+          value={RING_STEPS.includes(ringMm) ? ringMm : null}
+          onChange={(v) => update((d) => { d.guides.ringMm = v; })}
+          options={RING_STEPS.map((v) => ({ value: v, label: v ? `${v} mm` : t('guides.off') }))}
+        />
+      </Block>
+      <ButtonRow icon={<Icon name="grid" />} label={t('guides.drawLine')} sub={t('guides.drawLineSub')} onClick={drawGuide} />
+      {guideCount > 0 && (
+        <ButtonRow
+          icon={<Icon name="trash" />}
+          label={t('guides.clear', { n: guideCount })}
+          onClick={() => update((d) => { d.lines = (d.lines ?? []).filter((l) => !l.guide); })}
+        />
+      )}
+    </Group>
   );
 }

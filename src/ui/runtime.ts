@@ -78,7 +78,7 @@ interface EditorUIState {
   /** the drawn line being changed */
   lineSel: string | null;
   /** how the next drawn line looks */
-  lineLook: { lineMm: number | null; color: string | null; dash: Dash; repeat: number; mirror: boolean };
+  lineLook: { lineMm: number | null; color: string | null; dash: Dash; repeat: number; mirror: boolean; guide: boolean };
   /** the piece of lettering being written or changed */
   textEdit: TextTarget | null;
   /** id of the free shape that canvas taps are adding points to */
@@ -97,6 +97,14 @@ interface EditorUIState {
   arrangeOpen: boolean;
   /** outlines of copies about to be made, drawn faintly on the canvas */
   preview: import('../core/types').ShapeFigure[] | null;
+  /** dragged sides, bases and apexes land on whole steps of this many millimetres from the centre (0 = anywhere) */
+  stepMm: number;
+  /** the "fit exactly" sheet is open */
+  fitOpen: boolean;
+  /** the next tap on the drawing picks a place for the fit sheet: the apex, the base, or the point a side goes through */
+  fitPick: 'apex' | 'base' | 'through' | null;
+  /** what the last such tap picked */
+  fitPicked: { target: 'apex' | 'base' | 'through'; pick: import('../core').Picked } | null;
 }
 
 export const editorUI = createStore<EditorUIState>()(() => ({
@@ -108,7 +116,7 @@ export const editorUI = createStore<EditorUIState>()(() => ({
   brush: { color: '#b3261e', area: { kind: 'solid' }, outline: null, line: { dash: 'solid' }, lineScope: 'piece', reach: 'one' },
   lineStart: null,
   lineSel: null,
-  lineLook: { lineMm: null, color: null, dash: 'solid', repeat: 1, mirror: false },
+  lineLook: { lineMm: null, color: null, dash: 'solid', repeat: 1, mirror: false, guide: false },
   textEdit: null,
   drawFigureId: null,
   drawSnapDeg: 0,
@@ -119,6 +127,10 @@ export const editorUI = createStore<EditorUIState>()(() => ({
   multi: false,
   arrangeOpen: false,
   preview: null,
+  stepMm: 0.5,
+  fitOpen: false,
+  fitPick: null,
+  fitPicked: null,
 }));
 
 /** Figures copied with Ctrl+C / Copy, kept while the app is open (also across designs). */

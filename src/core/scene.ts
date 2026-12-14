@@ -20,6 +20,9 @@ const GUIDE_MARMA = '#c0392b';
 const GUIDE_SANDHI = '#1f6fb2';
 const GUIDE_AXIS = '#8a8a8a';
 const GUIDE_CHECK = '#e67e22';
+/** guide lines and circles: a clear blue, so they are never taken for the drawing */
+const GUIDE_LINE = '#2f80ed';
+const GUIDE_GRID = '#7fb0f0';
 
 const deg = (rad: number) => (rad * 180) / Math.PI;
 
@@ -156,7 +159,10 @@ export function buildScene(design: Design, shaper?: Shaper): Scene {
     else if (f.type === 'shape') for (const q of shapeCorners(f)) extent = Math.max(extent, Math.hypot(q.x, q.y) * 1.01);
     else if (f.type === 'grid') { const g = gridLayout(f); extent = Math.max(extent, Math.hypot(g.width, g.height) / 2); }
   }
-  const drawn = drawnLines(design);
+  const all = drawnLines(design);
+  // guides are construction lines: they never print, never divide a space and never change the size of the drawing
+  const drawn = all.filter((l) => !l.guide);
+  const guideLines = all.filter((l) => l.guide);
   for (const l of drawn) extent = Math.max(extent, Math.hypot(l.ax, l.ay) * 1.01, Math.hypot(l.bx, l.by) * 1.01);
   const unitMm = design.sizeMm / (2 * extent);
   const mm = (v: number) => v / unitMm; // mm → scene units
@@ -370,6 +376,43 @@ export function buildScene(design: Design, shaper?: Shaper): Scene {
       paint: { stroke: GUIDE_AXIS, strokeMm: design.triangles.lineMm * 0.4, fill: null },
     });
   }
+  // -- guide lines, guide grid and guide circles (things snap to them; they are never printed)
+  const construction: NonNullable<Scene['construction']> = { segs: [], circles: [] };
+  const gridMm = Number(design.guides.gridMm) || 0;
+  if (gridMm > 0) {
+    const step = mm(gridMm);
+    const K = Math.min(150, Math.floor(extent / step + 1e-9));
+    const dir = design.guides.gridDir ?? 'both';
+    const d: PathCmd[] = [];
+    for (let k = -K; k <= K; k++) {
+      const v = k * step;
+      if (dir !== 'v') {
+        d.push(['M', -extent, v], ['L', extent, v]);
+        construction.segs.push({ a: { x: -extent, y: v }, b: { x: extent, y: v }, owner: 'grid' });
+      }
+      if (dir !== 'h') {
+        d.push(['M', v, -extent], ['L', v, extent]);
+        construction.segs.push({ a: { x: v, y: -extent }, b: { x: v, y: extent }, owner: 'grid' });
+      }
+    }
+    if (d.length) prims.push({ kind: 'path', d, layer: 'guides', role: 'grid', paint: { stroke: GUIDE_GRID, strokeMm: design.triangles.lineMm * 0.3, fill: null } });
+  }
+  const ringMm = Number(design.guides.ringMm) || 0;
+  if (ringMm > 0) {
+    const step = mm(ringMm);
+    // only whole rings that stay on the paper
+    const K = Math.min(150, Math.floor(extent / step + 1e-9));
+    for (let k = 1; k <= K; k++) {
+      prims.push({ kind: 'circle', cx: 0, cy: 0, r: k * step, layer: 'guides', role: 'ring', paint: { stroke: GUIDE_GRID, strokeMm: design.triangles.lineMm * 0.3, fill: null } });
+      construction.circles.push({ x: 0, y: 0, r: k * step });
+    }
+  }
+  for (const l of guideLines)
+    drawnCopies(l).forEach(([a, b], i) => {
+      prims.push({ kind: 'path', d: [['M', a.x, a.y], ['L', b.x, b.y]], layer: 'guides', role: `guide-line:${l.id}:${i}`, paint: { stroke: l.color ?? GUIDE_LINE, strokeMm: Math.min(l.lineMm, design.triangles.lineMm) * 0.6, fill: null }, cap: 'round' });
+      construction.segs.push({ a, b, owner: `line:${l.id}` });
+    });
+
   const radialDeg = design.guides.radialDeg ?? 0;
   if (radialDeg >= 1) {
     const d: PathCmd[] = [];
@@ -431,7 +474,7 @@ export function buildScene(design: Design, shaper?: Shaper): Scene {
   const report = makeReport(!!sriSpec, solved, unitFig);
   const spec = cleanPaint(design.paint);
   const painted = applyPaint(prims, { areas: spec.areas, lines: [...drawnRules(drawn), ...spec.lines] }, { unitMm, ink, paper });
-  let scene: Scene = { prims: painted === prims ? [...prims] : painted, extent, unitMm, anchors, report, lines: segs, rounds, linework: prims, ink, paper };
+  let scene: Scene = { prims: painted === prims ? [...prims] : painted, extent, unitMm, anchors, report, lines: segs, rounds, linework: prims, ink, paper, construction };
 
   if (design.text.visible) {
     scene.prims.push(...gridText);

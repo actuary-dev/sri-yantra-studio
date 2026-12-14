@@ -6,8 +6,8 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  apexAngle, arrangeCopies, centreOf, distToSegment, dragCorner, isTriangle, moveShape, pointInPolygon, polygonArea, rotateShape, shapeCentre, shapeCorners,
-  toWorld, type ArrangeSpec, type Pt,
+  apexAngle, arrangeCopies, centreOf, distToSegment, dragBase, dragCorner, dragEdge, dragSide, fitTriangle, isTriangle, levelReader, moveShape, pointInPolygon,
+  polygonArea, rotateShape, shapeCentre, shapeCorners, tidyIssues, toWorld, type ArrangeSpec, type Pt,
 } from '../core';
 import type { Design, Scene, ShapeFigure } from '../core/types';
 import { pathToD } from '../core';
@@ -15,8 +15,8 @@ import { studio, useStudio } from './store';
 import { editorUI, setBrush, setEditorUI, showToast, useEditorUI } from './runtime';
 import { collectSnaps, nearestCurve, nearestPoint, primFigure, snapAlong, snapAngle, type SnapKind, type SnapSet } from './snap';
 import {
-  addArrangedCopies, checkCorners, convertPolygon, convertible, copySelection, deleteSelection, duplicateSelection, fixCorners, flipSelection,
-  mirrorSelection, putShapes, rotateSelection, selectionPivot, shapesOf, slideDir,
+  addArrangedCopies, asShape, checkCorners, copiesFor, convertPolygon, convertible, copySelection, deleteSelection, duplicateSelection, fixCorners, flipSelection,
+  exactlySet, mirrorSelection, putShapes, removeFigures, rotateSelection, selectionPivot, shapesOf, slideDir, tidyShapes,
 } from './shapeOps';
 import { useT, type TKey } from './i18n';
 import { Icon } from './components/Icon';
@@ -31,6 +31,8 @@ const HANDLE_PX = 9;
 const GRAB_PX = 22;
 const SNAP_PX = 14;
 const ROT_PX = 34;
+/** an apex dragged within this many pixels of its axis stays on the axis */
+const AXIS_PX = 26;
 
 /* ---------------------------------------------------------- hit testing */
 
@@ -59,10 +61,13 @@ function buildHitIndex(design: Design, scene: Scene): HitIndex {
       }
     }
   }
-  const polys = figs.filter((f): f is ShapeFigure => f.type === 'shape' && f.visible).map((f) => {
-    const pts = shapeCorners(f);
-    return { id: f.id, pts, area: polygonArea(pts) };
-  });
+  const polys: HitIndex['polys'] = [];
+  for (const f of figs) {
+    const sh = f.visible ? asShape(f) : null;
+    if (!sh) continue;
+    const pts = shapeCorners(sh);
+    polys.push({ id: f.id, pts, area: polygonArea(pts) });
+  }
   return { segs, circles, polys };
 }
 
@@ -84,8 +89,13 @@ function hitFigure(ix: HitIndex, p: Pt, tol: number): string | null {
 
 /* ------------------------------------------------------------- dragging */
 
+interface HandleDrag { id: string; i: number; orig: ShapeFigure; off: Pt; snaps: SnapSet | null; key: string }
+
 type Drag =
   | { kind: 'corner'; id: string; i: number; orig: ShapeFigure; off: Pt; snaps: SnapSet | null; key: string }
+  | ({ kind: 'side' } & HandleDrag)
+  | ({ kind: 'base' } & HandleDrag)
+  | ({ kind: 'edge' } & HandleDrag)
   | { kind: 'body'; orig: ShapeFigure[]; start: Pt; snaps: SnapSet | null; key: string }
   | { kind: 'rotate'; orig: ShapeFigure[]; pivot: Pt; a0: number; key: string };
 
@@ -111,6 +121,26 @@ function rotateHandle(shapes: ShapeFigure[], s: number): { from: Pt; at: Pt } | 
   return { from, at: { x: from.x, y: from.y - ROT_PX / s } };
 }
 
+/**
+ * The small square handles in the middle of the sides:
+ *  a triangle's base (moves the base: only the height changes), and its two sides (only the width
+ *  changes, the apex and the base stay); a square's or oblong's four sides (only that side moves).
+ */
+export function sideHandles(f: ShapeFigure): { kind: 'side' | 'base' | 'edge'; i: number; p: Pt }[] {
+  const c = shapeCorners(f);
+  const mid = (a: Pt, b: Pt): Pt => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  if (!isTriangle(f)) return [0, 1, 2, 3].map((i) => ({ kind: 'edge' as const, i, p: mid(c[i], c[(i + 1) % 4]) }));
+  const out: { kind: 'side' | 'base' | 'edge'; i: number; p: Pt }[] = [{ kind: 'base', i: 0, p: mid(c[1], c[2]) }];
+  if (f.lock !== 'equilateral') {
+    if (f.lock !== 'right') out.push({ kind: 'side', i: 0, p: mid(c[0], c[1]) });
+    out.push({ kind: 'side', i: 1, p: mid(c[0], c[2]) });
+  }
+  return out;
+}
+
+/** Round `v` (scene units) to whole steps of `stepMm` millimetres. */
+const roundTo = (v: number, stepMm: number, unitMm: number) => (stepMm > 0 ? (Math.round((v * unitMm) / stepMm) * stepMm) / unitMm : v);
+
 export interface ShapeToolsArgs {
   design: Design;
   scene: Scene | null;
@@ -127,10 +157,12 @@ export function useShapeTools({ design, scene, active }: ShapeToolsArgs) {
   const [dragging, setDragging] = useState(false);
   const drag = useRef<Drag | null>(null);
   const shift = useRef(false);
+  /** Alt held: drag freely, nothing snaps */
+  const alt = useRef(false);
   const unitMm = scene?.unitMm ?? 1;
 
   useEffect(() => {
-    const on = (e: KeyboardEvent) => { shift.current = e.shiftKey; };
+    const on = (e: KeyboardEvent) => { shift.current = e.shiftKey; alt.current = e.altKey; };
     window.addEventListener('keydown', on);
     window.addEventListener('keyup', on);
     return () => { window.removeEventListener('keydown', on); window.removeEventListener('keyup', on); };
@@ -158,15 +190,31 @@ export function useShapeTools({ design, scene, active }: ShapeToolsArgs) {
     const snaps = collectSnaps(scene, new Set(shapes.map((f) => f.id)), sriId, nearTol);
     return checkCorners(shapes, snaps, nearTol);
   }, [dragging, scene, shapes, sriId, nearTol]);
-  const nearMisses = checks.filter((c) => c.target).length;
+  // slips of the finger: a fraction of a degree off straight, a hair off centre, a near-90° apex, a shape drawn twice
+  const exact = useMemo(() => (scene && shapes.length <= 80 ? exactlySet(scene, shapes, new Set(shapes.map((f) => f.id))) : new Set<string>()), [scene, shapes]);
+  const tidy = useMemo(() => (dragging || !shapes.length || shapes.length > 80 ? [] : tidyIssues(shapes, unitMm, exact)), [dragging, shapes, unitMm, exact]);
+  const nearMisses = checks.filter((c) => c.target).length + tidy.length;
 
   const fixNow = useCallback(() => {
     if (!scene) return;
     const snaps = collectSnaps(scene, new Set(shapes.map((f) => f.id)), sriId, nearTol);
-    const r = fixCorners(shapes, snaps, nearTol);
+    const tidied = tidyShapes(shapes, unitMm, exact);
+    // a triangle whose apex angle was just made exact keeps it: its corners only slide along its sides
+    const keep = new Set(tidied.issues.filter((i) => i.kind === 'angle').map((i) => i.id));
+    const r = fixCorners(tidied.shapes, snaps, nearTol, keep);
     putShapes(r.shapes);
-    showToast(t('sel.fixed', { n: r.moved }), 'success', 2200);
-  }, [scene, shapes, sriId, nearTol, t]);
+    removeFigures(tidied.remove);
+    if (tidied.remove.length) setEditorUI({ sel: editorUI.getState().sel.filter((id) => !tidied.remove.includes(id)) });
+    const n = (k: string) => tidied.issues.filter((i) => i.kind === k).length;
+    const parts = [
+      n('tilt') ? t('tidy.tilt', { n: n('tilt') }) : null,
+      n('centre') ? t('tidy.centre', { n: n('centre') }) : null,
+      n('angle') ? t('tidy.angle', { n: n('angle') }) : null,
+      n('twin') ? t('tidy.twin', { n: n('twin') }) : null,
+      r.moved ? t('tidy.corners', { n: r.moved }) : null,
+    ].filter(Boolean);
+    showToast(parts.length ? parts.join(' · ') : t('sel.fixed', { n: 0 }), 'success', 3200);
+  }, [scene, shapes, sriId, nearTol, t, unitMm, exact]);
 
   /* -- taps pick figures */
   const tapSelect = useCallback(
@@ -207,14 +255,20 @@ export function useShapeTools({ design, scene, active }: ShapeToolsArgs) {
       if (picked.length === 1) {
         const f = picked[0];
         const corners = shapeCorners(f);
-        let bi = -1, bd = Infinity;
+        // the nearest handle wins; a corner wins a tie with a side handle
+        let best: { kind: 'corner' | 'side' | 'base' | 'edge'; i: number; p: Pt; d: number } | null = null;
         corners.forEach((c, i) => {
           const d = Math.hypot(c.x - x, c.y - y);
-          if (d < bd) { bd = d; bi = i; }
+          if (d <= grab && (!best || d < best.d)) best = { kind: 'corner', i, p: c, d };
         });
-        if (bi >= 0 && bd <= grab) {
+        for (const h of sideHandles(f)) {
+          const d = Math.hypot(h.p.x - x, h.p.y - y) + 2 / s;
+          if (d <= grab * 0.9 && (!best || d < best.d)) best = { kind: h.kind, i: h.i, p: h.p, d };
+        }
+        const b = best as { kind: 'corner' | 'side' | 'base' | 'edge'; i: number; p: Pt; d: number } | null;
+        if (b) {
           const snaps = snapsFor([f.id], tol);
-          drag.current = { kind: 'corner', id: f.id, i: bi, orig: f, off: { x: corners[bi].x - x, y: corners[bi].y - y }, snaps, key };
+          drag.current = { kind: b.kind, id: f.id, i: b.i, orig: f, off: { x: b.p.x - x, y: b.p.y - y }, snaps, key } as Drag;
           setDragging(true);
           return true;
         }
@@ -237,9 +291,14 @@ export function useShapeTools({ design, scene, active }: ShapeToolsArgs) {
     (f: ShapeFigure) => {
       const mm = (v: number) => (v * unitMm).toFixed(1);
       const base = `${mm(f.w)} × ${mm(f.h)} mm`;
-      return isTriangle(f) && Math.abs(f.skew) < 1e-9 ? `${base} · ${apexAngle(f).toFixed(1)}°` : base;
+      const size = isTriangle(f) && Math.abs(f.skew) < 1e-9 ? `${base} · ${apexAngle(f).toFixed(1)}°` : base;
+      if (!isTriangle(f)) return size;
+      // where apex and base are, measured from the centre (above it for an upright triangle)
+      const lv = levelReader(f);
+      const word = lv.mode === 'up' ? t('hud.up') : lv.mode === 'right' ? t('hud.right') : t('hud.along');
+      return `${t('hud.apex')} ${mm(lv.read(-f.h / 2))} · ${t('hud.base')} ${mm(lv.read(f.h / 2))} mm ${word} · ${size}`;
     },
-    [unitMm],
+    [unitMm, t],
   );
 
   const onDrag = useCallback(
@@ -247,9 +306,97 @@ export function useShapeTools({ design, scene, active }: ShapeToolsArgs) {
       const g = drag.current;
       if (!g) return;
       const tol = SNAP_PX / s;
-      const snapping = studio.getState().settings.snap;
+      const snapping = studio.getState().settings.snap && !alt.current;
+      const stepMm = alt.current ? 0 : editorUI.getState().stepMm;
+      if (g.kind === 'side' || g.kind === 'base' || g.kind === 'edge') {
+        const f = g.orig;
+        const want = { x: x + g.off.x, y: y + g.off.y };
+        let next: ShapeFigure | null = null;
+        let hit: { p: Pt; kind: SnapKind } | null = null;
+        if (g.kind === 'side') {
+          // a side swings about the apex: it lands exactly on a corner or crossing when one is near
+          const h = snapping && g.snaps ? nearestPoint(want, g.snaps, tol) : null;
+          if (h) hit = h;
+          next = dragSide(f, g.i as 0 | 1, h ? h.p : want);
+          if (next && !h && stepMm > 0) {
+            const w = roundTo(next.w, stepMm, unitMm);
+            next = fitTriangle(f, { apex: { kind: 'keep' }, base: { kind: 'keep' }, width: { kind: 'width', value: w } }).shape ?? next;
+          }
+        } else {
+          // a base or an edge slides straight along: onto a line it meets, level with a corner or crossing, or to a whole step
+          const tri = g.kind === 'base';
+          const c = shapeCorners(f);
+          const from = tri ? { x: (c[1].x + c[2].x) / 2, y: (c[1].y + c[2].y) / 2 } : { x: (c[g.i].x + c[(g.i + 1) % 4].x) / 2, y: (c[g.i].y + c[(g.i + 1) % 4].y) / 2 };
+          const inward = tri ? shapeCentre(f) : { x: f.x, y: f.y };
+          // a base moves along the axis (from the apex towards the base); an edge straight out from the middle
+          const n = tri
+            ? { x: -Math.sin((f.rotationDeg * Math.PI) / 180), y: Math.cos((f.rotationDeg * Math.PI) / 180) }
+            : { x: from.x - inward.x, y: from.y - inward.y };
+          const L = Math.hypot(n.x, n.y) || 1;
+          const u = { x: n.x / L, y: n.y / L };
+          const along = (want.x - from.x) * u.x + (want.y - from.y) * u.y;
+          let at = { x: from.x + u.x * along, y: from.y + u.y * along };
+          if (snapping && g.snaps) {
+            const curve = snapAlong(at, u, g.snaps, tol);
+            // a corner or crossing close to the moved side's line (and not far beyond its ends) sets its level
+            let lvl: { p: Pt; kind: SnapKind; d: number } | null = null;
+            const span = (tri ? f.w : g.i % 2 === 0 ? f.w : f.h) * 0.75 + tol;
+            for (const q of g.snaps.points) {
+              const d = Math.abs((q.p.x - at.x) * u.x + (q.p.y - at.y) * u.y);
+              const across = Math.abs((q.p.x - at.x) * -u.y + (q.p.y - at.y) * u.x);
+              if (d <= tol && across <= span && (!lvl || d < lvl.d)) lvl = { p: q.p, kind: q.kind, d };
+            }
+            const cd = curve ? curve.d : Infinity;
+            if (lvl && lvl.d <= cd) {
+              const k = (lvl.p.x - from.x) * u.x + (lvl.p.y - from.y) * u.y;
+              at = { x: from.x + u.x * k, y: from.y + u.y * k };
+              hit = { p: lvl.p, kind: lvl.kind };
+            } else if (curve) {
+              at = curve.p;
+              hit = { p: curve.p, kind: curve.kind };
+            }
+          }
+          if (!hit && stepMm > 0) {
+            // whole steps of distance from the centre, measured along the direction it moves
+            const k0 = at.x * u.x + at.y * u.y;
+            const k1 = roundTo(k0, stepMm, unitMm);
+            at = { x: at.x + u.x * (k1 - k0), y: at.y + u.y * (k1 - k0) };
+          }
+          next = tri ? dragBase(f, at) : dragEdge(f, g.i as 0 | 1 | 2 | 3, at);
+        }
+        if (next) {
+          putShapes([next], g.key);
+          setHud({ at: hit ? hit.p : null, kind: hit ? hit.kind : null, text: dims(next) });
+        }
+        return;
+      }
       if (g.kind === 'corner') {
         const want = { x: x + g.off.x, y: y + g.off.y };
+        // the apex of an isosceles triangle keeps to its own axis (no tilt) unless pulled well away from it
+        if (g.orig.lock === 'isosceles' && g.i === 0) {
+          const c = shapeCorners(g.orig);
+          const mid = { x: (c[1].x + c[2].x) / 2, y: (c[1].y + c[2].y) / 2 };
+          const L = Math.hypot(c[0].x - mid.x, c[0].y - mid.y) || 1;
+          const u = { x: (c[0].x - mid.x) / L, y: (c[0].y - mid.y) / L };
+          const along = (want.x - mid.x) * u.x + (want.y - mid.y) * u.y;
+          const off = Math.abs((want.x - mid.x) * -u.y + (want.y - mid.y) * u.x);
+          if (off <= AXIS_PX / s && along > 0) {
+            let at = { x: mid.x + u.x * along, y: mid.y + u.y * along };
+            const curve = snapping && g.snaps ? snapAlong(at, u, g.snaps, tol) : null;
+            if (curve) at = curve.p;
+            else if (stepMm > 0) {
+              const k0 = at.x * u.x + at.y * u.y;
+              const k1 = roundTo(k0, stepMm, unitMm);
+              at = { x: at.x + u.x * (k1 - k0), y: at.y + u.y * (k1 - k0) };
+            }
+            const next = dragCorner(g.orig, 0, at);
+            // the direction is exactly what it was
+            const fixed = { ...next, rotationDeg: g.orig.rotationDeg };
+            putShapes([fixed], g.key);
+            setHud({ at: curve ? curve.p : null, kind: curve ? curve.kind : null, text: dims(fixed) });
+            return;
+          }
+        }
         let hit = snapping && g.snaps ? nearestPoint(want, g.snaps, tol) : null;
         let target = hit ? hit.p : want;
         let angleSnap = false;
@@ -367,6 +514,11 @@ export function useShapeTools({ design, scene, active }: ShapeToolsArgs) {
             </>
           )}
           {active && one &&
+            sideHandles(one).map((h, i) => {
+              const r = (HANDLE_PX * 0.72) / s;
+              return <rect key={`e${i}`} x={h.p.x - r} y={h.p.y - r} width={2 * r} height={2 * r} rx={1.5 / s} fill="var(--accent)" stroke="#fff" strokeWidth={1.8 / s} transform={`rotate(${one.rotationDeg} ${h.p.x} ${h.p.y})`} />;
+            })}
+          {active && one &&
             shapeCorners(one).map((c, i) => (
               <circle key={`c${i}`} cx={c.x} cy={c.y} r={HANDLE_PX / s} fill="#fff" stroke="var(--accent)" strokeWidth={2.5 / s} />
             ))}
@@ -406,15 +558,18 @@ export function useShapeTools({ design, scene, active }: ShapeToolsArgs) {
 /* -------------------------------------------------------------- toolbar */
 
 const STEPS = [1, 5, 15, 30, 45, 60, 90];
+/** whole steps that dragged sides, bases and apexes land on (0 = anywhere) */
+const MM_STEPS = [0.5, 1, 5, 0.1, 0];
 
 export function SelectionBar({ design, nearMisses, onFix, onEdit }: { design: Design; nearMisses: number; onFix(): void; onEdit(): void }) {
   const t = useT();
   const sel = useEditorUI((s) => s.sel);
   const multi = useEditorUI((s) => s.multi);
+  const stepMm = useEditorUI((s) => s.stepMm);
   const [step, setStep] = useState(15);
   const figs = centreOf(design).filter((f) => sel.includes(f.id));
-  const shapes = figs.filter((f): f is ShapeFigure => f.type === 'shape');
-  const conv = figs.length === 1 && convertible(figs[0]) ? figs[0] : null;
+  const shapes = figs.map(asShape).filter((f): f is ShapeFigure => !!f);
+  const conv = figs.length === 1 && convertible(figs[0]) && !asShape(figs[0]) ? figs[0] : null;
   const onlySri = figs.length > 0 && figs.every((f) => f.type === 'sri');
   if (!sel.length) return null;
   const btn = (icon: Parameters<typeof Icon>[0]['name'], label: string, onClick: () => void, extra = '') => (
@@ -442,6 +597,16 @@ export function SelectionBar({ design, nearMisses, onFix, onEdit }: { design: De
           </button>
           <button type="button" className="selbar-btn" onClick={() => rotateSelection(step)} aria-label={t('sel.turnRight', { n: step })} title={t('sel.turnRight', { n: step })}>
             <Icon name="rotateR" size={20} />
+          </button>
+          {shapes.length === 1 && isTriangle(shapes[0]) && btn('target', t('sel.fit'), () => setEditorUI({ fitOpen: true, arrangeOpen: false }), ' is-accent')}
+          <button
+            type="button"
+            className="selbar-step"
+            onClick={() => setEditorUI({ stepMm: MM_STEPS[(MM_STEPS.indexOf(stepMm) + 1) % MM_STEPS.length] })}
+            aria-label={t('sel.mmStep', { n: stepMm || t('sel.mmFree') })}
+            title={t('sel.mmStepHint')}
+          >
+            {stepMm ? `${stepMm} mm` : t('sel.mmFree')}
           </button>
           {btn('flip', t('sel.flip'), flipSelection)}
           {btn('mirror', t('sel.mirror'), () => mirrorSelection('lr'))}
@@ -492,6 +657,8 @@ export function ArrangeSheet({ design, scene, bottomOffset, topReserve }: { desi
   const [dxMm, setDxMm] = useState(20);
   const [dyMm, setDyMm] = useState(0);
   const [ratio, setRatio] = useState(80);
+  const [gapMm, setGapMm] = useState(5);
+  const [outward, setOutward] = useState(false);
 
   const one = shapes.length === 1 ? shapes[0] : null;
   const pivotPt = useCallback(
@@ -514,8 +681,9 @@ export function ArrangeSheet({ design, scene, bottomOffset, topReserve }: { desi
       dx: dxMm / unitMm,
       dy: -dyMm / unitMm,
       ratio: ratio / 100,
+      gap: ((outward ? -1 : 1) * gapMm) / unitMm,
     }),
-    [mode, count, stepDeg, mirrorAbout, shapes, pivotPt, pivot, axis, dxMm, dyMm, unitMm, ratio],
+    [mode, count, stepDeg, mirrorAbout, shapes, pivotPt, pivot, axis, dxMm, dyMm, unitMm, ratio, gapMm, outward],
   );
 
   // show the copies before they are made
@@ -524,11 +692,11 @@ export function ArrangeSheet({ design, scene, bottomOffset, topReserve }: { desi
       if (editorUI.getState().preview) setEditorUI({ preview: null });
       return;
     }
-    setEditorUI({ preview: arrangeCopies(shapes, spec).flat() });
+    setEditorUI({ preview: copiesFor(shapes, spec).flat() });
   }, [open, shapes, spec]);
 
   const close = () => setEditorUI({ arrangeOpen: false, preview: null });
-  const made = mode === 'mirror' ? shapes.length : shapes.length * count;
+  const made = mode === 'mirror' ? shapes.length : mode === 'gap' ? copiesFor(shapes, spec).flat().length : shapes.length * count;
   const apply = () => {
     const n = addArrangedCopies(spec);
     close();
@@ -559,6 +727,7 @@ export function ArrangeSheet({ design, scene, bottomOffset, topReserve }: { desi
               { value: 'mirror', label: t('arr.mirror') },
               { value: 'row', label: t('arr.row') },
               { value: 'nest', label: t('arr.nest') },
+              { value: 'gap', label: t('arr.gap') },
             ]}
           />
         </Block>
@@ -626,6 +795,21 @@ export function ArrangeSheet({ design, scene, bottomOffset, topReserve }: { desi
                   <button type="button" className="pill-btn" onClick={() => { setDxMm(0); setDyMm(+(-one.h * unitMm).toFixed(3)); }}>{t('arr.byHeight')}</button>
                 </div>
               )}
+            </>
+          )}
+          {mode === 'gap' && (
+            <>
+              <Row label={t('arr.gapMm')}>
+                <NumberField label={t('arr.gapMm')} value={gapMm} min={0.05} max={1000} digits={2} suffix="mm" onChange={setGapMm} />
+              </Row>
+              <Block>
+                <Segmented<'in' | 'out'>
+                  label={t('arr.gapDir')}
+                  value={outward ? 'out' : 'in'}
+                  onChange={(v) => setOutward(v === 'out')}
+                  options={[{ value: 'in', label: t('arr.inward') }, { value: 'out', label: t('arr.outward') }]}
+                />
+              </Block>
             </>
           )}
           {mode === 'nest' && (
