@@ -1,7 +1,7 @@
 /** ACCURACY: what nearly-but-not-exactly meets, the symmetry of the figure, the directions of its lines, angle guides. */
 import { useMemo } from 'react';
-import { analyse, centreOf } from '../../core';
-import { exactlySet, putShapes, removeFigures, shapesOf, tidyShapes } from '../shapeOps';
+import { analyse } from '../../core';
+import { ALL_TOL_MM, applyExact, exactJob, exactSummary, jobCount } from '../exactOps';
 import { showToast } from '../runtime';
 import { updateDesign as update } from '../store';
 import { useT, type TKey } from '../i18n';
@@ -96,30 +96,24 @@ export function CheckPanel({ design, scene }: PanelProps) {
   );
 }
 
-/** One button that puts right every slip of the finger in the whole design. */
+/** One button that makes every near miss in the whole design exact, all together (see core/exact.ts). */
 function TidyAll({ design, scene }: PanelProps) {
   const t = useT();
-  const all = useMemo(() => shapesOf(design, centreOf(design).map((f) => f.id)).filter((f) => f.type === 'shape'), [design]);
-  const r = useMemo(() => tidyShapes(all, scene.unitMm, exactlySet(scene, all, new Set(all.map((f) => f.id)))), [all, scene]);
-  if (!r.issues.length) return null;
-  const n = (k: string) => r.issues.filter((i) => i.kind === k).length;
-  const sub = [
-    n('tilt') ? t('tidy.tilt', { n: n('tilt') }) : null,
-    n('centre') ? t('tidy.centre', { n: n('centre') }) : null,
-    n('angle') ? t('tidy.angle', { n: n('angle') }) : null,
-    n('twin') ? t('tidy.twin', { n: n('twin') }) : null,
-  ].filter(Boolean).join(' · ');
+  const job = useMemo(() => {
+    try { return exactJob(design, scene, null, ALL_TOL_MM); } catch { return null; }
+  }, [design, scene]);
+  const n = jobCount(job);
+  if (!n) return null;
   return (
-    <Group footer={t('tidy.hint')}>
+    <Group footer={t('exact.hint')}>
       <ButtonRow
         accent
         icon={<Icon name="sparkle" />}
-        label={t('tidy.all', { n: r.issues.length })}
-        sub={sub}
+        label={t('exact.allN', { n })}
+        sub={t('exact.sub')}
         onClick={() => {
-          putShapes(r.shapes);
-          removeFigures(r.remove);
-          showToast(sub, 'success', 3200);
+          const r = applyExact(exactJob(design, scene, null, ALL_TOL_MM));
+          showToast(exactSummary(r, t), r.left.length ? 'info' : 'success', 4200);
         }}
       />
     </Group>
