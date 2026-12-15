@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { planExact, solveExact, type ExactInput } from './exact';
-import { normaliseShape, shapeCorners } from './shape';
+import { onlyMending, planExact, solveExact, type ExactInput } from './exact';
+import { normaliseShape, shapeCorners, shapeFacts } from './shape';
 import type { DrawnLine, SceneLine, ShapeFigure } from './types';
 import type { Pt } from './planar';
 
@@ -111,7 +111,7 @@ describe('making a drawing exact in one go', () => {
     const moved = { ...turned, x: turned.x - a.x, y: turned.y - (a.y + 0.5) };
     expect(Math.hypot(shapeCorners(moved)[0].x, shapeCorners(moved)[0].y + 0.5)).toBeLessThan(1e-12);
     const lines = [seg(-0.3, -0.5, 0.3, -0.5, 'h'), seg(-0.3, -0.8, 0.3, -0.2, 'd')];
-    const { plan, out } = run({ shapes: [moved], segs: lines, rounds: [] });
+    const { plan, out } = run({ shapes: [moved], segs: lines, rounds: [], tidy: true });
     expect(plan.todo.map((c) => c.what)).toContain('tilt');
     const f = byId(out.shapes, 't');
     expect(f.rotationDeg).toBeCloseTo(0, 12);
@@ -144,5 +144,64 @@ describe('making a drawing exact in one go', () => {
     const t1 = performance.now();
     solveExact(plan, { tol: TOL, budgetMs: 2500 });
     expect(performance.now() - t1).toBeLessThan(4000);
+  });
+
+  describe('an angle, tilt or position the maker chose is never changed unless asked', () => {
+    // the handoff's R0 case: an isosceles triangle set on purpose to a 60.4° apex, nothing near it
+    const deliberate = () => shape('intentional', 'isosceles', 0.55, 0.44, 2 * 0.4 * Math.tan((30.2 * Math.PI) / 180), 0.4);
+
+    it('making near misses exact leaves a deliberate 60.4° apex alone (also when the shape is stiff)', () => {
+      const f = deliberate();
+      expect(shapeFacts(f).angles[0]).toBeCloseTo(60.4, 9);
+      for (const stiff of [new Set<string>(), new Set([f.id])]) {
+        const plan = planExact({ shapes: [f], segs: [], rounds: [], extent: 2, tol: 0.01, stiff });
+        expect(plan.todo).toEqual([]);
+        const out = solveExact(plan, { tol: 0.01, stiff });
+        expect(out.shapes).toEqual([]);
+        expect(out.mended).toEqual([]);
+      }
+    });
+
+    it('tidying, when asked for, may round it to 60°', () => {
+      const f = deliberate();
+      const plan = planExact({ shapes: [f], segs: [], rounds: [], extent: 2, tol: 0.01, tidy: true });
+      expect(plan.todo.map((c) => c.what)).toEqual(['angle']);
+      const out = solveExact(plan, { tol: 0.01 });
+      expect(shapeFacts(out.shapes[0]).angles[0]).toBeCloseTo(60, 9);
+    });
+
+    it('a wish left out of the plan is out of the solve too: fixing a contact does not straighten a tilt', () => {
+      // turned 0.4° on purpose; its apex misses the crossing at (0, -0.5) by a hair
+      const t0 = { ...shape('t', 'isosceles', 0, 0, 0.8, 1, 0), rotationDeg: 0.4 };
+      const a = shapeCorners(t0)[0];
+      const t = { ...t0, x: t0.x - a.x + 0.002, y: t0.y - (a.y + 0.5) };
+      const lines = [seg(-0.3, -0.5, 0.3, -0.5, 'h'), seg(-0.3, -0.8, 0.3, -0.2, 'd')];
+      const all = planExact({ shapes: [t], segs: lines, rounds: [], extent: 1.5, tol: TOL, tidy: true });
+      expect(all.todo.map((c) => c.what)).toEqual(expect.arrayContaining(['point', 'tilt']));
+      const plan = onlyMending(all, ['fix']);
+      expect(plan.contacts.some((c) => c.kind === 'tidy')).toBe(false);
+      const out = solveExact(plan, { tol: TOL });
+      const f = byId(out.shapes, 't');
+      expect(f.rotationDeg).toBe(0.4);
+      const c = shapeCorners(f);
+      expect(Math.hypot(c[0].x, c[0].y + 0.5)).toBeLessThan(1e-9);
+    });
+
+    it('a second go on a drawing just made exact changes nothing', () => {
+      const t = downTriangle('t', -0.3, 0.7 + 0.002);
+      const { out } = run({ shapes: [t], segs: X, rounds: [{ x: 0, y: 0, r: 1 }] });
+      const again = run({ shapes: out.shapes, segs: X, rounds: [{ x: 0, y: 0, r: 1 }] });
+      expect(again.plan.todo).toEqual([]);
+      expect(again.out.shapes).toEqual([]);
+    });
+
+    it('a wish the time ran out for is reported as left, not as done', () => {
+      const t = downTriangle('t', -0.3, 0.7 + 0.002);
+      const plan = planExact({ shapes: [t], segs: X, rounds: [{ x: 0, y: 0, r: 1 }], extent: 1.5, tol: TOL });
+      const out = solveExact(plan, { tol: TOL, budgetMs: -1 });
+      expect(out.mended).toEqual([]);
+      expect(out.left.length).toBe(plan.todo.length);
+      expect(out.shapes).toEqual([]);
+    });
   });
 });

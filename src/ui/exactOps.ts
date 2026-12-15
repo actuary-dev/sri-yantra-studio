@@ -1,9 +1,16 @@
 /**
  * "Make exact": every near miss of the drawing (or of the picked shapes) made exact in one step,
  * every contact that is already exact kept exact. The mathematics is in core/exact.ts.
+ *
+ * Two separate actions, so nothing changes without being asked for:
+ * - 'contacts': corners onto the points, lines and circles they nearly meet, sides through crossings,
+ *   lines lined up. Angles, tilts and positions the maker chose are left alone.
+ * - 'tidy': slips of the finger (a tilt a little off 15°, a hair off the centre line, an apex angle
+ *   a little off 60° or 90°), only when asked for. Exact contacts still stay exact.
+ * Shapes drawn twice on top of each other are only pointed out, never removed.
  */
 import { useEffect, useState } from 'react';
-import { centreOf, drawnLines, normaliseShape, planExact, solveExact, tidyIssues, type Contact, type ExactInput, type ExactPlan } from '../core';
+import { centreOf, drawnLines, normaliseShape, onlyMending, planExact, solveExact, tidyIssues, type Contact, type ExactInput, type ExactPlan } from '../core';
 import type { Design, Scene, ShapeFigure } from '../core/types';
 import { studio } from './store';
 import { asShape } from './shapeOps';
@@ -15,15 +22,18 @@ export const ALL_TOL_MM = 1.5;
 /** larger drawings are not checked on every change (they still can be, on request) */
 const LIVE_LIMIT = 120;
 
+export type ExactMode = 'contacts' | 'tidy';
+
 export interface ExactJob {
+  mode: ExactMode;
   input: ExactInput;
   plan: ExactPlan;
-  /** shapes drawn twice on top of themselves: the second copy goes */
-  twins: string[];
+  /** visible shapes drawn twice on top of another one (tidy mode only): shown for review, never removed */
+  twice: string[];
 }
 
 /** What may move: the picked figures (ids; `line:<id>` for a drawn line), or everything when `vary` is null. */
-export function exactJob(design: Design, scene: Scene, vary: string[] | null, tolMm: number): ExactJob {
+export function exactJob(design: Design, scene: Scene, vary: string[] | null, tolMm: number, mode: ExactMode = 'contacts'): ExactJob {
   const ids = vary ? new Set(vary) : null;
   const shapes: ShapeFigure[] = [];
   for (const f of centreOf(design)) {
@@ -31,47 +41,46 @@ export function exactJob(design: Design, scene: Scene, vary: string[] | null, to
     const s = asShape(f);
     if (s) shapes.push(s);
   }
-  const twins = tidyIssues(shapes, scene.unitMm).filter((i) => i.kind === 'twin').map((i) => i.id);
-  const gone = new Set(twins);
   const lines = drawnLines(design).filter((l) => !l.guide && (!ids || ids.has(`line:${l.id}`)));
   const input: ExactInput = {
-    shapes: shapes.filter((f) => !gone.has(f.id)),
+    shapes,
     lines,
-    segs: scene.lines.filter((s) => !gone.has(s.owner)),
+    segs: scene.lines,
     guideSegs: scene.construction?.segs ?? [],
     rounds: scene.rounds,
     guideRounds: scene.construction?.circles ?? [],
     extent: scene.extent,
     tol: tolMm / scene.unitMm,
+    tidy: mode === 'tidy',
   };
-  return { input, plan: planExact(input), twins };
+  const all = planExact(input);
+  const plan = onlyMending(all, mode === 'tidy' ? ['tidy'] : ['fix']);
+  const twice = mode === 'tidy' ? tidyIssues(shapes, scene.unitMm).filter((i) => i.kind === 'twin').map((i) => i.id) : [];
+  return { mode, input, plan, twice };
 }
 
-export const jobCount = (j: ExactJob | null) => (j ? j.plan.todo.length + j.twins.length : 0);
+export const jobCount = (j: ExactJob | null) => (j ? j.plan.todo.length : 0);
 
 export interface ExactResult {
   mended: Contact[];
   left: Contact[];
-  removed: number;
 }
 
-/** Solve and put the answer in the design, as one step that can be undone. */
+/** Solve and put the answer in the design, as one step that can be undone (no step at all when nothing changes). */
 export function applyExact(job: ExactJob): ExactResult {
-  const out = solveExact(job.plan, { tol: job.input.tol });
+  if (!job.plan.todo.length) return { mended: [], left: [] };
+  const out = solveExact(job.plan, { tol: job.input.tol, stiff: job.input.stiff });
   const shapes = new Map(out.shapes.map((f) => [f.id, f]));
   const lines = new Map(out.lines.map((l) => [l.id, l]));
-  const gone = new Set(job.twins);
-  if (shapes.size || lines.size || gone.size)
+  if (shapes.size || lines.size)
     studio.getState().update((d) => {
-      d.centre = centreOf(d)
-        .filter((f) => !gone.has(f.id))
-        .map((f) => {
-          const n = shapes.get(f.id);
-          return n ? normaliseShape({ ...n, id: f.id, visible: f.visible }) : f;
-        });
+      d.centre = centreOf(d).map((f) => {
+        const n = shapes.get(f.id);
+        return n ? normaliseShape({ ...n, id: f.id, visible: f.visible }) : f;
+      });
       if (lines.size && Array.isArray(d.lines)) d.lines = d.lines.map((l) => lines.get(l.id) ?? l);
     });
-  return { mended: out.mended, left: out.left, removed: job.twins.length };
+  return { mended: out.mended, left: out.left };
 }
 
 /** The job for the whole drawing, worked out a moment after the drawing stops changing. */
@@ -89,6 +98,17 @@ export function useExactAll(design: Design | null, scene: Scene | null, enabled:
   return job;
 }
 
+/** How many of each kind of slip a tidy job would put right, for its button. */
+export function tidyCounts(job: ExactJob | null, t: TFn): string {
+  const todo = job?.plan.todo ?? [];
+  const n = (w: Contact['what']) => todo.filter((c) => c.what === w).length;
+  return [
+    n('tilt') ? t('tidy.tilt', { n: n('tilt') }) : null,
+    n('centre') ? t('tidy.centre', { n: n('centre') }) : null,
+    n('angle') ? t('tidy.angle', { n: n('angle') }) : null,
+  ].filter(Boolean).join(' · ');
+}
+
 /** Words for what was done, for a short message. */
 export function exactSummary(r: ExactResult, t: TFn): string {
   const n = (...w: Contact['what'][]) => r.mended.filter((c) => w.includes(c.what)).length;
@@ -99,7 +119,6 @@ export function exactSummary(r: ExactResult, t: TFn): string {
     n('tilt') ? t('tidy.tilt', { n: n('tilt') }) : null,
     n('centre') ? t('tidy.centre', { n: n('centre') }) : null,
     n('angle') ? t('tidy.angle', { n: n('angle') }) : null,
-    r.removed ? t('tidy.twin', { n: r.removed }) : null,
     r.left.length ? t('exact.left', { n: r.left.length }) : null,
   ].filter(Boolean);
   return parts.length ? parts.join(' · ') : t('exact.none');

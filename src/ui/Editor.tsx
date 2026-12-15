@@ -220,7 +220,6 @@ export function Editor() {
   const makeAllExact = useCallback(() => {
     if (!built.scene || !built.scene.report.ok) return;
     const r = applyExact(exactJob(deferred, built.scene, null, ALL_TOL_MM));
-    if (r.removed) setEditorUI({ sel: [] });
     showToast(exactSummary(r, t), r.left.length ? 'info' : 'success', 4200);
   }, [built.scene, deferred, t]);
 

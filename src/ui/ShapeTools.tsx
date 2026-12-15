@@ -191,7 +191,8 @@ export function useShapeTools({ design, scene, active }: ShapeToolsArgs) {
     const snaps = collectSnaps(scene, new Set(shapes.map((f) => f.id)), sriId, nearTol);
     return checkCorners(shapes, snaps, nearTol);
   }, [dragging, scene, shapes, sriId, nearTol]);
-  // near misses of the picked shapes: made exact all together, keeping what is exact already (see core/exact.ts)
+  // near misses of the picked shapes: made exact all together, keeping what is exact already (see core/exact.ts).
+  // Contacts only: an angle, tilt or position the maker chose is never changed here.
   const job = useMemo(
     () => (dragging || !scene || !shapes.length || shapes.length > 80 ? null : exactJob(design, scene, shapes.map((f) => f.id), PICKED_TOL_MM)),
     [dragging, design, scene, shapes],
@@ -202,7 +203,6 @@ export function useShapeTools({ design, scene, active }: ShapeToolsArgs) {
     if (!scene) return;
     const j = job ?? exactJob(design, scene, shapes.map((f) => f.id), PICKED_TOL_MM);
     const r = applyExact(j);
-    if (r.removed) setEditorUI({ sel: editorUI.getState().sel.filter((id) => !j.twins.includes(id)) });
     showToast(exactSummary(r, t), r.left.length ? 'info' : 'success', 3600);
   }, [job, design, scene, shapes, t]);
 

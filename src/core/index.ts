@@ -13,7 +13,7 @@ export { buildFigure } from './arrangement';
 export type { Figure, Cell, Pt, BigTriangle } from './arrangement';
 export * from './shape';
 export * from './fit';
-export { planExact, solveExact, EXACT_EPS } from './exact';
+export { planExact, solveExact, onlyMending, EXACT_EPS } from './exact';
 export type { Contact, ExactInput, ExactOutcome, ExactPlan, ExactWhat, Round } from './exact';
 export { trianglePoints, triangleMetrics, shapeFromApexAngle, shapeFromBaseAngles, shapeFromSides, sriAsTriangles, APEX_ANGLES } from './triangle';
 export type { TriangleMetrics, TriangleKind, TriangleShape } from './triangle';

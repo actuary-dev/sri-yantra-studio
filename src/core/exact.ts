@@ -59,6 +59,11 @@ export interface ExactInput {
   fine?: number;
   /** ids that move only when they have to (a larger price on moving them) */
   stiff?: Set<string>;
+  /**
+   * Also offer slips of the finger: tilts a little off 15°, a hair off the centre line, apex angles a
+   * little off 60° or 90°. Off unless asked for: an angle may be the maker's deliberate choice.
+   */
+  tidy?: boolean;
 }
 
 export type ExactWhat = 'point' | 'line' | 'circle' | 'through' | 'along' | 'tilt' | 'centre' | 'angle';
@@ -506,13 +511,13 @@ export function planExact(input: ExactInput): ExactPlan {
     const r = f.rotationDeg;
     const n15 = nearest15(r);
     const off = Math.abs(r - n15);
-    if (off > 1e-7 && off < 1.5) add({ kind: 'tidy', what: 'tilt', err: off * RAD * Math.max(f.w, f.h) * 0.5, at: it.c0[0], key: `turn|${k}`, rel: { k: 'turn', item: k, deg: n15 } });
-    const rr = off < 1.5 ? n15 : r;
+    if (input.tidy && off > 1e-7 && off < 1.5) add({ kind: 'tidy', what: 'tilt', err: off * RAD * Math.max(f.w, f.h) * 0.5, at: it.c0[0], key: `turn|${k}`, rel: { k: 'turn', item: k, deg: n15 } });
+    const rr = input.tidy && off < 1.5 ? n15 : r;
     const centreTol = tol * 0.6;
     const check = (at: 'apex' | 'mid', axis: 'x' | 'y', v: number) => {
       const a = Math.abs(v);
       if (a <= EXACT_EPS) add({ kind: 'keep', what: 'centre', err: 0, at: { x: 0, y: 0 }, key: `coord|${k}|${axis}`, rel: { k: 'coord', item: k, at, axis } });
-      else if (a < centreTol) add({ kind: 'tidy', what: 'centre', err: a, at: at === 'apex' ? it.c0[0] : { x: f.x, y: f.y }, key: `coord|${k}|${axis}`, rel: { k: 'coord', item: k, at, axis } });
+      else if (input.tidy && a < centreTol) add({ kind: 'tidy', what: 'centre', err: a, at: at === 'apex' ? it.c0[0] : { x: f.x, y: f.y }, key: `coord|${k}|${axis}`, rel: { k: 'coord', item: k, at, axis } });
     };
     if (isTriangle(f)) {
       if (Math.abs(f.skew) > 1e-12) return;
@@ -537,7 +542,7 @@ export function planExact(input: ExactInput): ExactPlan {
       if (r.l.k === 'side' && !(r.p.k === 'corner' && r.p.item === r.l.item)) held.add(r.l.item);
     } else if (r.k === 'col') { holdPt(r.p); holdPt(r.q); if (r.l.k === 'side') held.add(r.l.item); }
   }
-  items.forEach((it, k) => {
+  if (input.tidy) items.forEach((it, k) => {
     const f = it.shape;
     if (!f || f.lock !== 'isosceles' || held.has(k)) return;
     const ang = (2 * Math.atan(f.w / 2 / f.h)) / RAD;
@@ -546,6 +551,15 @@ export function planExact(input: ExactInput): ExactPlan {
   });
 
   return { items, contacts, todo: contacts.filter((c) => c.kind !== 'keep') };
+}
+
+/**
+ * The plan cut down to the mending the maker agreed to. Every exact contact stays; a wish left out here
+ * is not in the solve at all (not just hidden from the list), so it neither moves anything nor weighs on it.
+ */
+export function onlyMending(plan: ExactPlan, kinds: Contact['kind'][]): ExactPlan {
+  const ok = (c: Contact) => c.kind === 'keep' || kinds.includes(c.kind);
+  return { items: plan.items, contacts: plan.contacts.filter(ok), todo: plan.todo.filter(ok) };
 }
 
 /* --------------------------------------------------------------- solving */

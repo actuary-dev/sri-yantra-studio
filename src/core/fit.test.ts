@@ -164,6 +164,16 @@ describe('tidying slips of the finger', () => {
     expect(issues.filter((i) => i.id === 'd').map((i) => i.kind)).toEqual(['twin']);
     expect(issues.some((i) => i.id === 'c')).toBe(false);
   });
+  it('a hidden copy is never a twin of a shown shape, in either order', () => {
+    const shown = tri({ id: 'shown', lock: 'square', w: 1.1, h: 1.1 });
+    const hidden = { ...shown, id: 'hidden', visible: false };
+    for (const list of [[hidden, shown], [shown, hidden]]) expect(tidyIssues(list, mm).filter((i) => i.kind === 'twin')).toEqual([]);
+  });
+  it('boxes leaning opposite ways are not twins', () => {
+    const l = tri({ id: 'l', lock: 'free', w: 0.8, h: 0.6, skew: 0.2 });
+    const r = { ...l, id: 'r', skew: -0.2 };
+    expect(tidyIssues([l, r], mm).filter((i) => i.kind === 'twin')).toEqual([]);
+  });
   it('and puts it right exactly', () => {
     const a = [...issues].reverse().find((i) => i.id === 'a')!.fixed!;
     expect(a.rotationDeg).toBe(180);
