@@ -142,3 +142,79 @@ describe('library persistence', () => {
     expect(createStudioStore({ storage }).getState().settings.lang).toBe('hi');
   });
 });
+
+describe('a save that does not reach storage', () => {
+  /** storage that refuses writes until `ok` is set (quota full, private mode, blocked) */
+  class FlakyStorage extends FakeStorage {
+    ok = false;
+    setItem(k: string, v: string) {
+      if (!this.ok) throw new Error('QuotaExceededError');
+      super.setItem(k, v);
+    }
+  }
+
+  it('keeps the work marked unsaved and says so, instead of claiming it was saved', () => {
+    const storage = new FlakyStorage();
+    const store = createStudioStore({ storage });
+    const s = () => store.getState();
+    s().open(createDesign({ name: 'Master' }));
+    s().update((d) => { d.name = 'Unwritten'; });
+    store.flush();
+    expect(s().dirty).toBe(true);
+    expect(s().saveFailed).toBe(true);
+    // still readable in this tab
+    expect(s().library.map((d) => d.name)).toEqual(['Unwritten']);
+    expect(storage.getItem(DESIGNS_KEY)).toBeNull();
+  });
+
+  it('a retry once storage works again writes the latest version and clears the warning', () => {
+    const storage = new FlakyStorage();
+    const store = createStudioStore({ storage });
+    const s = () => store.getState();
+    s().open(createDesign({ name: 'Master' }));
+    s().update((d) => { d.name = 'First'; });
+    store.flush();
+    s().update((d) => { d.name = 'Newer'; });
+    storage.ok = true;
+    s().retrySave();
+    expect(s().dirty).toBe(false);
+    expect(s().saveFailed).toBe(false);
+    expect(createStudioStore({ storage }).getState().library.map((d) => d.name)).toEqual(['Newer']);
+  });
+
+  it('closing after a failed save keeps the design in the list and the warning up; a retry from the list saves it', () => {
+    const storage = new FlakyStorage();
+    const store = createStudioStore({ storage });
+    const s = () => store.getState();
+    s().open(createDesign({ name: 'Kept' }));
+    s().update((d) => { d.name = 'Kept still'; });
+    s().close();
+    expect(s().saveFailed).toBe(true);
+    expect(s().library.map((d) => d.name)).toEqual(['Kept still']);
+    storage.ok = true;
+    s().retrySave();
+    expect(s().saveFailed).toBe(false);
+    expect(createStudioStore({ storage }).getState().library.map((d) => d.name)).toEqual(['Kept still']);
+  });
+
+  it('with no storage at all the work is never reported as saved', () => {
+    const store = createStudioStore({ storage: null });
+    const s = () => store.getState();
+    s().open(createDesign({ name: 'Nowhere' }));
+    s().update((d) => { d.name = 'Nowhere yet'; });
+    store.flush();
+    expect(s().dirty).toBe(true);
+    expect(s().saveFailed).toBe(true);
+  });
+
+  it('a successful save clears dirty as before', () => {
+    const storage = new FakeStorage();
+    const store = createStudioStore({ storage });
+    const s = () => store.getState();
+    s().open(createDesign({ name: 'Fine' }));
+    s().update((d) => { d.name = 'Fine too'; });
+    store.flush();
+    expect(s().dirty).toBe(false);
+    expect(s().saveFailed).toBe(false);
+  });
+});

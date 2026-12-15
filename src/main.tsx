@@ -42,6 +42,14 @@ window.addEventListener('pagehide', flush);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') flush();
 });
+// work that could not be written to this device: ask before the page goes
+window.addEventListener('beforeunload', (e) => {
+  flush();
+  if (studio.getState().saveFailed) {
+    e.preventDefault();
+    e.returnValue = '';
+  }
+});
 
 if (import.meta.env.PROD) {
   import('virtual:pwa-register')

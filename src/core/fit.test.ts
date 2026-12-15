@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { dragBase, dragEdge, dragSide, fitTriangle, insetShape, levelReader, tidyIssues } from './fit';
-import { shapeCorners, shapeFromPoints } from './shape';
+import { drawnApexAngle, dragBase, dragEdge, dragSide, fitTriangle, insetShape, levelReader, tidyIssues } from './fit';
+import { normaliseShape, shapeCorners, shapeFromPoints } from './shape';
 import type { ShapeFigure } from './types';
 import type { Pt } from './planar';
 
@@ -204,3 +204,76 @@ describe('triangles of any kind become free shapes', () => {
     for (const q of pts) expect(Math.min(...c.map((k) => Math.hypot(k.x - q.x, k.y - q.y)))).toBeLessThan(1e-12);
   });
 });
+
+describe('a fit is checked on the triangle as drawn (R1)', () => {
+  const keep = { kind: 'keep' } as const;
+  const iso = () => normaliseShape(tri({ id: 'i', lock: 'isosceles', w: 1, h: 1 }));
+  const right = () => normaliseShape(tri({ id: 'r', lock: 'right', w: 1, h: 1 }));
+  const onSide = (f: ShapeFigure, P: Pt) => {
+    const [A, L, R] = shapeCorners(f);
+    return Math.min(distToLine(P, A, L), distToLine(P, A, R));
+  };
+  // turn the fixture 37° and move it, carrying the point with it
+  const turnAndMove = (f: ShapeFigure, P: Pt) => {
+    const c = Math.cos((37 * Math.PI) / 180), s = Math.sin((37 * Math.PI) / 180);
+    const T = (p: Pt) => ({ x: p.x * c - p.y * s + 0.3, y: p.x * s + p.y * c - 0.2 });
+    const g = { ...f, rotationDeg: 37 };
+    const m = T({ x: f.x, y: f.y });
+    return { f: { ...g, x: m.x, y: m.y }, P: T(P) };
+  };
+
+  it('a right triangle fitted to a 60° apex has a 60° apex (it used to measure 49.1°)', () => {
+    const r = fitTriangle(right(), { apex: keep, base: keep, width: { kind: 'angle', deg: 60 } });
+    expect(drawnApexAngle(r.shape!)).toBeCloseTo(60, 6);
+  });
+  it('a right triangle cannot have a 90° or wider apex: refused, nothing made', () => {
+    for (const deg of [90, 100]) {
+      const r = fitTriangle(right(), { apex: keep, base: keep, width: { kind: 'angle', deg } });
+      expect(r.shape).toBeNull();
+      expect(r.error).toBe('angleUnsupported');
+    }
+  });
+  it('a leaning triangle gets the apex angle between its actual sides', () => {
+    for (const skew of [0.2, -0.2]) {
+      const f = normaliseShape(tri({ lock: 'free', skew, w: 1, h: 1 }));
+      const r = fitTriangle(f, { apex: keep, base: keep, width: { kind: 'angle', deg: 70 } });
+      expect(drawnApexAngle(r.shape!)).toBeCloseTo(70, 6);
+      expect(r.shape!.skew).toBe(f.skew);
+    }
+  });
+  it('an isosceles triangle still gets its angle the same way as before', () => {
+    const r = fitTriangle(iso(), { apex: keep, base: keep, width: { kind: 'angle', deg: 60 } });
+    expect(r.shape!.w).toBeCloseTo(2 * Math.tan(Math.PI / 6), 12);
+    expect(drawnApexAngle(r.shape!)).toBeCloseTo(60, 9);
+  });
+  it('a point past the base is refused (it used to be accepted with the base at y = 0.5)', () => {
+    const r = fitTriangle(iso(), { apex: keep, base: keep, width: { kind: 'follow' }, through: { p: { x: 0.4, y: 0.7 }, change: 'width' } });
+    expect(r.shape).toBeNull();
+    expect(r.error).toBe('pointOutside');
+  });
+  it('a point on the side, its middle or right by the base corner, is accepted and lies exactly on the side', () => {
+    for (const P of [{ x: 0.3, y: 0 }, { x: -0.3, y: 0 }, { x: 0.45, y: 0.4999 }]) {
+      const r = fitTriangle(iso(), { apex: keep, base: keep, width: { kind: 'follow' }, through: { p: P, change: 'width' } });
+      expect(r.shape).not.toBeNull();
+      expect(onSide(r.shape!, P)).toBeLessThan(1e-9);
+    }
+  });
+  it('turned and moved, the same fits behave the same', () => {
+    const ok = turnAndMove(iso(), { x: 0.3, y: 0 });
+    const good = fitTriangle(ok.f, { apex: keep, base: keep, width: { kind: 'follow' }, through: { p: ok.P, change: 'width' } });
+    expect(onSide(good.shape!, ok.P)).toBeLessThan(1e-9);
+    const past = turnAndMove(iso(), { x: 0.4, y: 0.7 });
+    expect(fitTriangle(past.f, { apex: keep, base: keep, width: { kind: 'follow' }, through: { p: past.P, change: 'width' } }).shape).toBeNull();
+  });
+  it('a right triangle does not claim a point on the far side of its upright', () => {
+    const r = fitTriangle(right(), { apex: keep, base: keep, width: { kind: 'follow' }, through: { p: { x: -0.9, y: 0.2 }, change: 'width' } });
+    expect(r.shape).toBeNull();
+  });
+  it('moving the apex or the base to meet a point never uses the side beyond its corner', () => {
+    for (const change of ['apex', 'base'] as const) {
+      const r = fitTriangle(iso(), { apex: keep, base: keep, width: { kind: 'keep' }, through: { p: { x: 0.2, y: 0.1 }, change } });
+      if (r.shape) expect(onSide(r.shape, { x: 0.2, y: 0.1 })).toBeLessThan(1e-9);
+    }
+  });
+});
+

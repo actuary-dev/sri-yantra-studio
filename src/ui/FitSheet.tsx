@@ -4,7 +4,7 @@
  * of its sides must pass through exactly. The triangle is worked out and shown before it is changed.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { apexAngle, centreOf, distToSegment, fitTriangle, isTriangle, levelReader, type FitSpec, type Picked, type Pt } from '../core';
+import { drawnApexAngle, centreOf, distToSegment, fitTriangle, isTriangle, levelReader, type FitSpec, type Picked, type Pt } from '../core';
 import type { Design, Scene, ShapeFigure } from '../core/types';
 import { editorUI, setEditorUI, showToast, useEditorUI } from './runtime';
 import { putShapes, shapesOf } from './shapeOps';
@@ -76,7 +76,7 @@ export function FitSheet({ design, scene, bottomOffset, topReserve }: { design: 
     setBaseMm(+(lv.read(shape.h / 2) * u).toFixed(3));
     setHeightMm(+(shape.h * u).toFixed(3));
     setWidthMm(+(shape.w * u).toFixed(3));
-    setAngle(+apexAngle(shape).toFixed(3));
+    setAngle(+drawnApexAngle(shape).toFixed(3));
   }, [open, shape, start, u]);
   useEffect(() => {
     if (!open) setStart(null);
