@@ -1,7 +1,7 @@
 /**
- * Ornaments set around a ring: the V-shaped vajra cups of the Sri Yantra's
- * bhupura, U-shaped trident heads, tridents, spear heads and double vajras,
- * as single engraving lines.
+ * Ornaments set around a ring: the petal-shaped vajras of the Sri Yantra's
+ * bhupura, U-shaped trident heads, tridents, spear heads, double vajras and
+ * infinity signs, as single engraving lines.
  *
  * Each one is drawn in a LOCAL frame: u runs along its axis from its foot (u = 0)
  * to its tip (u = L), v runs across it. It is then turned to its place on the ring.
@@ -12,27 +12,76 @@ import { normDeg, orderFromBottom } from './lotus';
 import { clamp, fin } from './geom';
 
 /**
- * How wide each ornament is for its length, at width setting 1. The cups are
- * wider than they are deep; the tridents and spears are narrow.
+ * How wide each ornament is for its length, at width setting 1. The vajra is
+ * about as wide as it is long at the usual width (0.55), like a lotus petal;
+ * the infinity sign is about 2.2 times as long as it is wide; the tridents and
+ * spears are narrow.
  */
-export const ORNAMENT_ASPECT: Record<OrnamentShape, number> = { cup: 2.3, trishulHead: 2.4, trishul: 1, spear: 1, vajra: 1 };
+export const ORNAMENT_ASPECT: Record<OrnamentShape, number> = { cup: 1.9, trishulHead: 2.4, trishul: 1, spear: 1, vajra: 1, infinity: 0.83 };
 
-/** One ornament of length L and full width W, foot at the origin, pointing along +x (opening away from the centre). */
-export function ornamentLocal(shape: OrnamentShape, L: number, W: number): PathCmd[] {
+/** The settings that fix an ornament's size and how it is turned. */
+export type OrnamentSizing = Pick<OrnamentBand, 'shape' | 'size' | 'width' | 'base' | 'vertical'>;
+
+/**
+ * The box one ornament fills: `len` along its axis (outward from the ring, the
+ * room it takes) and `wid` across it. A vajra with a base length set is that
+ * wide whatever its height; an infinity sign lies across the ring unless it
+ * is turned upright, keeping its own length and width either way.
+ */
+export function ornamentBox(o: OrnamentSizing): { len: number; wid: number; upright: boolean } {
+  const L = Math.max(1e-4, fin(o.size, 0.12));
+  const W = L * clamp(fin(o.width, 0.6), 0.2, 1.5) * (ORNAMENT_ASPECT[o.shape] ?? 1);
+  if (o.shape === 'cup' && o.base != null && Number.isFinite(o.base)) return { len: L, wid: Math.max(1e-4, o.base), upright: true };
+  if (o.shape === 'infinity' && !o.vertical) return { len: W, wid: L, upright: false };
+  return { len: L, wid: W, upright: true };
+}
+
+/**
+ * One ornament of length L (along its axis) and full width W (across it), foot at
+ * the origin, pointing along +x (opening away from the centre). The infinity
+ * sign lies with its long side across the axis unless `upright`.
+ */
+export function ornamentLocal(shape: OrnamentShape, L: number, W: number, upright = true): PathCmd[] {
   const h = W / 2;
   switch (shape) {
     case 'cup': {
-      // the vajra cup: two arms flaring outward from a flat bottom, with a small V at its middle pointing to the centre
-      const b = 0.18 * L;
+      // the vajra: a lotus petal turned over, its tip pointing to the centre and no line across its open base.
+      // Each side leaves the tip almost straight, then curves round to run parallel to the axis.
       return [
         ['M', L, -h],
-        ['L', b, -0.42 * h],
-        ['L', b, -0.12 * h],
-        ['L', 0, 0],
-        ['L', b, 0.12 * h],
-        ['L', b, 0.42 * h],
+        ['L', 0.8 * L, -h],
+        ['C', 0.5 * L, -h, 0.3 * L, -0.52 * h, 0, 0],
+        ['C', 0.3 * L, 0.52 * h, 0.5 * L, h, 0.8 * L, h],
         ['L', L, h],
       ];
+    }
+    case 'infinity': {
+      // the infinity sign (a lemniscate of Bernoulli) filling the L × W box, centred at L/2
+      const at = (s: number): [number, number] => {
+        const sn = Math.sin(s), cs = Math.cos(s), q = 1 + sn * sn;
+        // long side: cos/q spans −1…1; short side: sin·cos/q spans ±1/(2√2), scaled to ±1
+        const long = cs / q, short = 2 * Math.SQRT2 * ((sn * cs) / q);
+        return upright ? [0.5 * L + 0.5 * L * long, h * short] : [0.5 * L + 0.5 * L * short, h * long];
+      };
+      // sixteen cubics, joined at the curve's outermost points (s = 0, π on the long side; cos 2s = 1/3 on the short)
+      // so that no control point reaches past the box
+      const a = Math.acos(1 / 3) / 2, m = (a + Math.PI / 2) / 2;
+      const breaks = [0, a / 2, a, m, Math.PI / 2, Math.PI - m, Math.PI - a, Math.PI - a / 2];
+      const all = [...breaks, ...breaks.map((s) => s + Math.PI), 2 * Math.PI];
+      const start = at(0);
+      const d: PathCmd[] = [['M', start[0], start[1]]];
+      const e = 1e-6;
+      const slope = (s: number): [number, number] => {
+        const p = at(s + e), q = at(s - e);
+        return [(p[0] - q[0]) / (2 * e), (p[1] - q[1]) / (2 * e)];
+      };
+      for (let k = 0; k + 1 < all.length; k++) {
+        const s0 = all[k], s1 = all[k + 1], ds = (s1 - s0) / 3;
+        const p0 = at(s0), p1 = at(s1), t0 = slope(s0), t1 = slope(s1);
+        d.push(['C', p0[0] + t0[0] * ds, p0[1] + t0[1] * ds, p1[0] - t1[0] * ds, p1[1] - t1[1] * ds, p1[0], p1[1]]);
+      }
+      d.push(['Z']);
+      return d;
     }
     case 'vajra': {
       const hub = 0.07 * L;
@@ -98,9 +147,8 @@ export function ornamentLocal(shape: OrnamentShape, L: number, W: number): PathC
 export function buildOrnaments(b: OrnamentBand, r: number, ink: string): { prims: Prim[]; anchors: Anchor[]; height: number; maxRad: number } {
   const layer = `band:${b.id}`;
   const n = clamp(Math.round(fin(b.count, 8)), 1, 64);
-  const L = Math.max(1e-4, fin(b.size, 0.12));
-  const W = L * clamp(fin(b.width, 0.6), 0.2, 1.5) * (ORNAMENT_ASPECT[b.shape] ?? 1);
-  const local = ornamentLocal(b.shape, L, W);
+  const { len: L, wid: W, upright } = ornamentBox(b);
+  const local = ornamentLocal(b.shape, L, W, upright);
   const paint = { stroke: ink, strokeMm: b.lineMm, fill: null };
   const prims: Prim[] = [];
   const angles: number[] = [];

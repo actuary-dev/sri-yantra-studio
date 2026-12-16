@@ -1,7 +1,7 @@
 /** RINGS: the enclosures around the triangles, ordered from the centre outwards. */
 import { useState, type ReactNode } from 'react';
 import type { Band, BeadBand, BeadShape, BhupuraBand, CircleBand, FontId, GateStyle, LotusBand, OrnamentBand, OrnamentShape, PetalShape, TextRingBand } from '../../core/types';
-import { ORNAMENT_ASPECT, ornamentLocal } from '../../outer/ornament';
+import { ornamentBox, ornamentLocal } from '../../outer/ornament';
 import { pathToD, transformPath } from '../../core/path';
 import { beadBand, bhupuraBand, circleBand, lotusBand, newId, ornamentBand, standardBands, textRingBand } from '../../presets';
 import { FONT_FILES } from '../../text';
@@ -46,6 +46,11 @@ const PETAL_PATHS: Record<PetalShape, string> = {
   flame: 'M12 21c-5-4-5-9-1-12 1-1.5 0-4 1-6 2 3 6 6 5 11-1 4-3 6-5 7Z',
   lotus: 'M12 21C5 17 6 10 9 7c1 2 2 3 3 3 1 0 2-1 3-3 3 3 4 10-3 14ZM12 10c-1-3-1-5 0-7 1 2 1 4 0 7Z',
 };
+
+/** quick picks for the number of concentric circles in a ring */
+const CIRCLE_COUNTS = [1, 2, 3, 5, 10, 25, 50, 100];
+/** quick picks for the number of petals in a lotus ring */
+const PETAL_COUNTS = [3, 8, 9, 11, 13, 16, 17, 19, 24, 32, 33, 64, 100, 1000];
 
 const BEAD_PATHS: Record<BeadShape, ReactNode> = {
   circle: <circle cx="12" cy="12" r="6" fill="none" stroke="currentColor" strokeWidth="1.8" />,
@@ -124,8 +129,16 @@ function CircleControls({ b, unitMm }: EditorProps<CircleBand>) {
   return (
     <>
       <Row label={t('rings.circles')}>
-        <Stepper label={t('rings.circles')} value={b.count} min={1} max={6} onChange={(v) => updBand<CircleBand>(b.id, (x) => { x.count = v; })} />
+        <Stepper label={t('rings.circles')} value={b.count} min={1} max={100} onChange={(v) => updBand<CircleBand>(b.id, (x) => { x.count = v; })} />
       </Row>
+      <Block>
+        <Chips
+          label={t('rings.circles')}
+          value={b.count}
+          onChange={(v) => updBand<CircleBand>(b.id, (x) => { x.count = v; })}
+          options={CIRCLE_COUNTS.map((n) => ({ value: n, label: String(n) }))}
+        />
+      </Block>
       {b.count > 1 && (
         <Block>
           <SliderRow
@@ -149,14 +162,14 @@ function LotusControls({ b, unitMm }: EditorProps<LotusBand>) {
   return (
     <>
       <Row label={t('rings.petals')}>
-        <Stepper label={t('rings.petals')} value={b.petals} min={2} max={128} onChange={(v) => updBand<LotusBand>(b.id, (x) => { x.petals = v; }, 'petals')} />
+        <Stepper label={t('rings.petals')} value={b.petals} min={2} max={1000} onChange={(v) => updBand<LotusBand>(b.id, (x) => { x.petals = v; }, 'petals')} />
       </Row>
       <Block>
         <Chips
           label={t('rings.petals')}
           value={b.petals}
           onChange={(v) => updBand<LotusBand>(b.id, (x) => { x.petals = v; })}
-          options={[8, 16, 24, 32, 64].map((n) => ({ value: n, label: String(n) }))}
+          options={PETAL_COUNTS.map((n) => ({ value: n, label: String(n) }))}
         />
       </Block>
       <Block>
@@ -416,14 +429,15 @@ function BhupuraControls({ b, unitMm }: EditorProps<BhupuraBand>) {
   );
 }
 
-const ORN_SHAPES: OrnamentShape[] = ['cup', 'trishulHead', 'trishul', 'spear', 'vajra'];
+const ORN_SHAPES: OrnamentShape[] = ['cup', 'trishulHead', 'trishul', 'spear', 'vajra', 'infinity'];
 
 /** A small picture of one ornament, for the shape chips. */
 function OrnamentGlyph({ shape }: { shape: OrnamentShape }) {
   // drawn pointing up in the icon's 24 × 24 box, as wide for its length as on the drawing
-  const a = 0.55 * ORNAMENT_ASPECT[shape];
-  const L = a > 1 ? 20 / a : 20;
-  const d = pathToD(transformPath(ornamentLocal(shape, L, L * a), [0, -1, 1, 0, 12, 12 + L / 2]), 3);
+  const box = ornamentBox({ shape, size: 1, width: 0.55 });
+  const k = 20 / Math.max(box.len, box.wid);
+  const L = box.len * k;
+  const d = pathToD(transformPath(ornamentLocal(shape, L, box.wid * k, box.upright), [0, -1, 1, 0, 12, 12 + L / 2]), 3);
   return (
     <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
       <path d={d} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
@@ -434,6 +448,7 @@ function OrnamentGlyph({ shape }: { shape: OrnamentShape }) {
 function OrnamentControls({ b, unitMm }: EditorProps<OrnamentBand>) {
   const t = useT();
   const step = 360 / Math.max(1, b.count);
+  const isVajra = b.shape === 'cup';
   return (
     <>
       <Block>
@@ -448,28 +463,60 @@ function OrnamentControls({ b, unitMm }: EditorProps<OrnamentBand>) {
       <Row label={t('orn.count')}>
         <Stepper label={t('orn.count')} value={b.count} min={1} max={64} onChange={(v) => updBand<OrnamentBand>(b.id, (x) => { x.count = v; })} />
       </Row>
+      {b.shape === 'infinity' && (
+        <Row label={t('orn.align')}>
+          <Segmented
+            size="small"
+            label={t('orn.align')}
+            value={b.vertical ? 'v' : 'h'}
+            onChange={(v) => updBand<OrnamentBand>(b.id, (x) => { x.vertical = v === 'v'; })}
+            options={[
+              { value: 'h', label: t('orn.horizontal') },
+              { value: 'v', label: t('orn.vertical') },
+            ]}
+          />
+        </Row>
+      )}
       <Block>
         <SliderRow
-          label={t('orn.size')}
+          label={t(isVajra ? 'orn.height' : 'orn.size')}
           value={b.size}
           min={0.02}
           max={0.5}
           step={0.002}
           numeric={{ digits: 2, suffix: 'mm', scale: unitMm }}
-          onChange={(v) => updBand<OrnamentBand>(b.id, (x) => { x.size = v; }, 'size')}
+          onChange={(v) => updBand<OrnamentBand>(b.id, (x) => {
+            // a vajra's base stays as it is drawn now when its height changes
+            if (x.shape === 'cup' && x.base == null) x.base = ornamentBox(x).wid;
+            x.size = v;
+          }, 'size')}
         />
       </Block>
-      <Block>
-        <SliderRow
-          label={t('orn.width')}
-          value={b.width}
-          min={0.2}
-          max={1.5}
-          step={0.01}
-          display={`${Math.round(b.width * 100)} %`}
-          onChange={(v) => updBand<OrnamentBand>(b.id, (x) => { x.width = v; }, 'width')}
-        />
-      </Block>
+      {isVajra ? (
+        <Block>
+          <SliderRow
+            label={t('orn.base')}
+            value={ornamentBox(b).wid}
+            min={0.02}
+            max={0.8}
+            step={0.002}
+            numeric={{ digits: 2, suffix: 'mm', scale: unitMm }}
+            onChange={(v) => updBand<OrnamentBand>(b.id, (x) => { x.base = v; }, 'base')}
+          />
+        </Block>
+      ) : (
+        <Block>
+          <SliderRow
+            label={t('orn.width')}
+            value={b.width}
+            min={0.2}
+            max={1.5}
+            step={0.01}
+            display={`${Math.round(b.width * 100)} %`}
+            onChange={(v) => updBand<OrnamentBand>(b.id, (x) => { x.width = v; }, 'width')}
+          />
+        </Block>
+      )}
       <Block>
         <div className="block-label">{t('orn.where')}</div>
         <Chips<number>

@@ -166,7 +166,7 @@ interface BandBase {
 
 export interface CircleBand extends BandBase {
   type: 'circle';
-  /** number of concentric circles (1–6) */
+  /** number of concentric circles (1–100) */
   count: number;
   /** spacing between them, scene units */
   spacing: number;
@@ -176,7 +176,7 @@ export type PetalShape = 'classic' | 'pointed' | 'round' | 'flame' | 'lotus';
 
 export interface LotusBand extends BandBase {
   type: 'lotus';
-  petals: number; // 4–128
+  petals: number; // 2–1000
   /** radial height of the petals, scene units */
   height: number;
   shape: PetalShape;
@@ -240,18 +240,22 @@ export interface BhupuraBand extends BandBase {
 }
 
 /** Weapons and marks set around a ring: the eight vajras, tridents, spear heads. */
-/** cup = the V-shaped vajra of the Sri Yantra's bhupura · trishulHead = U trident · vajra = double vajra (thunderbolt) */
-export type OrnamentShape = 'cup' | 'trishulHead' | 'trishul' | 'spear' | 'vajra';
+/** cup = the vajra of the Sri Yantra's bhupura (an upturned lotus petal) · trishulHead = U trident · vajra = double vajra (thunderbolt) · infinity = the infinity sign */
+export type OrnamentShape = 'cup' | 'trishulHead' | 'trishul' | 'spear' | 'vajra' | 'infinity';
 
 export interface OrnamentBand extends BandBase {
   type: 'ornament';
   shape: OrnamentShape;
   /** how many, evenly round the ring (1–64); eight is traditional */
   count: number;
-  /** length of each one, from the ring outward, scene units */
+  /** length of each one, from the ring outward, scene units (the infinity sign: along its long side, however it is turned) */
   size: number;
   /** width as a fraction of the length (0.2–1.5) */
   width: number;
+  /** vajra (cup) only: width across its open base, scene units; absent = set by `width` */
+  base?: number;
+  /** infinity only: stand the sign along the ring's radius (upright at the top) instead of across it */
+  vertical?: boolean;
   /** where the first one stands: 0 = straight up, degrees clockwise */
   offsetDeg: number;
   /** point towards the centre instead of away from it */

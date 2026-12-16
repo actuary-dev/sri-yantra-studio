@@ -43,8 +43,11 @@ function scaleBand(b: Band, k: number): void {
       break;
     case 'beads':
     case 'textRing':
+      b.size *= k;
+      break;
     case 'ornament':
       b.size *= k;
+      if (b.base != null) b.base *= k;
       break;
     case 'bhupura':
       b.spacing *= k;

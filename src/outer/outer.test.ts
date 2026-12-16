@@ -1,4 +1,4 @@
-import { ORNAMENT_ASPECT } from './ornament';
+import { ornamentBox } from './ornament';
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { buildBands } from './index';
@@ -346,26 +346,52 @@ describe('bhupura', () => {
 
 describe('ornaments', () => {
   it('eight vajras round the ring, each turned to face outward, taking their length as room', () => {
-    for (const shape of ['cup', 'trishulHead', 'trishul', 'spear', 'vajra'] as const) {
-      const band = { id: 'o', type: 'ornament' as const, visible: true, gap: 0, lineMm: 0.5, shape, count: 8, size: 0.1, width: 0.6, offsetDeg: 0, inward: false, float: false };
+    const variants = [
+      ...(['cup', 'trishulHead', 'trishul', 'spear', 'vajra', 'infinity'] as const).map((shape) => ({ shape })),
+      { shape: 'cup' as const, base: 0.17 },
+      { shape: 'infinity' as const, vertical: true },
+    ];
+    for (const v of variants) {
+      const band = { id: 'o', type: 'ornament' as const, visible: true, gap: 0, lineMm: 0.5, count: 8, size: 0.1, width: 0.6, offsetDeg: 0, inward: false, float: false, ...v };
+      const { len, wid } = ornamentBox(band);
       const res = buildBands([band, { id: 'c', type: 'circle', visible: true, gap: 0, lineMm: 0.5, count: 1, spacing: 0.03 }], 1, ctx);
       const orn = res.prims.filter((p) => p.layer === 'band:o');
       expect(orn).toHaveLength(8);
       const circle = res.prims.find((p) => p.layer === 'band:c');
-      expect(circle && circle.kind === 'circle' && circle.r).toBeCloseTo(1.1, 9);
-      // the top one stays within its length and width
+      expect(circle && circle.kind === 'circle' && circle.r).toBeCloseTo(1 + len, 9);
+      // the top one stays within its length and width, and reaches both
       const top = orn.find((p) => p.role === 'ornament:0');
       expect(top?.kind).toBe('path');
+      let maxX = 0, minY = 0;
       if (top?.kind === 'path')
         for (const c of top.d)
           if (c[0] !== 'Z') {
             const ys = c.filter((_, i) => i > 0 && i % 2 === 0) as number[];
             const xs = c.filter((_, i) => i > 0 && i % 2 === 1) as number[];
-            for (const y of ys) { expect(y).toBeLessThanOrEqual(-1 + 1e-9); expect(y).toBeGreaterThanOrEqual(-1.1 - 1e-9); }
-            for (const x of xs) expect(Math.abs(x)).toBeLessThanOrEqual((0.1 * 0.6 * ORNAMENT_ASPECT[shape]) / 2 + 1e-9);
+            for (const y of ys) { expect(y).toBeLessThanOrEqual(-1 + 1e-9); expect(y).toBeGreaterThanOrEqual(-1 - len - 1e-9); minY = Math.min(minY, y); }
+            for (const x of xs) { expect(Math.abs(x)).toBeLessThanOrEqual(wid / 2 + 1e-9); maxX = Math.max(maxX, Math.abs(x)); }
           }
+      expect(maxX).toBeCloseTo(wid / 2, 6);
+      expect(minY).toBeCloseTo(-1 - len, 6);
       expect(res.anchors.filter((a) => a.group === 'band:o')).toHaveLength(8);
     }
+  });
+  it('a vajra keeps its base length when its height changes', () => {
+    const a = ornamentBox({ shape: 'cup', size: 0.1, width: 0.6, base: 0.2 });
+    const b = ornamentBox({ shape: 'cup', size: 0.3, width: 0.6, base: 0.2 });
+    expect(a.wid).toBeCloseTo(0.2, 12);
+    expect(b.wid).toBeCloseTo(0.2, 12);
+    expect(b.len).toBeCloseTo(0.3, 12);
+    // without a base length, the width follows the height
+    expect(ornamentBox({ shape: 'cup', size: 0.3, width: 0.6 }).wid).toBeCloseTo(3 * ornamentBox({ shape: 'cup', size: 0.1, width: 0.6 }).wid, 12);
+  });
+  it('an infinity sign turned upright keeps its size and swaps its length and width on the ring', () => {
+    const across = ornamentBox({ shape: 'infinity', size: 0.2, width: 0.55 });
+    const upright = ornamentBox({ shape: 'infinity', size: 0.2, width: 0.55, vertical: true });
+    expect(across.wid).toBeCloseTo(0.2, 12);
+    expect(upright.len).toBeCloseTo(0.2, 12);
+    expect(upright.wid).toBeCloseTo(across.len, 12);
+    expect(across.wid / across.len).toBeGreaterThan(2);
   });
   it('a floating ring takes no room', () => {
     const band = { id: 'o', type: 'ornament' as const, visible: true, gap: 0.05, lineMm: 0.5, shape: 'trishul' as const, count: 4, size: 0.2, width: 0.6, offsetDeg: 45, inward: true, float: true };

@@ -32,7 +32,7 @@ interface Group {
 }
 
 function circleGroup(b: CircleBand, r: number, ctx: OuterContext): { g: Group; height: number } {
-  const count = clamp(Math.round(fin(b.count, 1)), 1, 50);
+  const count = clamp(Math.round(fin(b.count, 1)), 1, 100);
   const spacing = Math.max(0, fin(b.spacing, 0.03));
   const paint: Paint = { stroke: ctx.ink, strokeMm: b.lineMm, fill: null };
   const prims: Prim[] = [];
