@@ -38,7 +38,7 @@ const INSET_SCALES = [0.8, 0.62, 0.46];
 
 export function buildLotus(b: LotusBand, r: number, ctx: { ink: string; paper: string; filled: boolean }): LotusOut {
   const layer = `band:${b.id}`;
-  const n = clamp(Math.round(fin(b.petals, 8)), 2, 360);
+  const n = clamp(Math.round(fin(b.petals, 8)), 2, 1000);
   const height = Math.max(1e-4, fin(b.height, 0.2));
   const rows = b.rows === 2 ? 2 : 1;
   const insets = clamp(Math.round(fin(b.insets, 0)), 0, 3);
