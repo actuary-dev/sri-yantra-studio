@@ -2840,6 +2840,25 @@ button.card:active,
   box-shadow: var(--shadow-1);
 }
 
+/* one tap makes every near miss exact: the count sits on the button's corner */
+.float-btn--exact {
+  color: var(--accent);
+}
+
+.float-btn--exact .float-btn-badge {
+  left: auto;
+  right: -4px;
+  bottom: auto;
+  top: -4px;
+  transform: none;
+  padding: 0 5px;
+  min-width: 18px;
+  text-align: center;
+  font-weight: 600;
+  color: #fff;
+  background: var(--accent);
+}
+
 /* colour panel */
 
 .inspector-title {

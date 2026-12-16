@@ -29,6 +29,7 @@ import { ExportSheet, loadExportModule } from './ExportSheet';
 import { HelpSheet } from './HelpSheet';
 import { ArrangeSheet, SelectionBar, useShapeTools } from './ShapeTools';
 import { FitSheet, pickAt } from './FitSheet';
+import { ALL_TOL_MM, applyExact, exactJob, exactSummary, jobCount, useExactAll } from './exactOps';
 import {
   copySelection, deleteSelection, duplicateSelection, flipSelection, mirrorSelection, nudgeSelection, pasteClipboard, rotateSelection, selectAllShapes,
 } from './shapeOps';
@@ -211,6 +212,16 @@ export function Editor() {
   const line = useLineTool({ design, scene, active: tool === 'line' });
   const text = useTextTool({ design, scene, active: tool === 'text', shaper });
   const held = tool === 'line' ? line : tool === 'text' ? text : null;
+
+  // near misses anywhere in the drawing, made exact with one tap
+  const builtOk = !!built.scene && built.scene.report.ok;
+  const exactAll = useExactAll(builtOk ? deferred : null, builtOk ? built.scene : null, toolsActive);
+  const exactN = jobCount(exactAll);
+  const makeAllExact = useCallback(() => {
+    if (!built.scene || !built.scene.report.ok) return;
+    const r = applyExact(exactJob(deferred, built.scene, null, ALL_TOL_MM));
+    showToast(exactSummary(r, t), r.left.length ? 'info' : 'success', 4200);
+  }, [built.scene, deferred, t]);
 
   const unitMm = scene?.unitMm ?? 1;
   const onTap = useCallback(
@@ -420,6 +431,12 @@ export function Editor() {
               controlsBottom={wide ? 0 : tabH + (sheetOpen ? sheetH : 0)}
               extraControls={keyboard ? undefined :
                 <>
+                  {exactN > 0 && (
+                    <button type="button" className="float-btn float-btn--round float-btn--exact" onClick={makeAllExact} aria-label={t('exact.allN', { n: exactN })} title={t('exact.allN', { n: exactN })}>
+                      <Icon name="sparkle" size={20} />
+                      <span className="float-btn-badge">{exactN}</span>
+                    </button>
+                  )}
                   {(wide || tool === 'select') && (
                     <button type="button" className="float-btn float-btn--round" onClick={() => setEditorUI({ helpOpen: true })} aria-label={t('help.open')} title={t('help.open')}>
                       <Icon name="help" size={20} />

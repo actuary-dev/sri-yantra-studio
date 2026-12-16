@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   apexAngle, arrangeCopies, centreOf, distToSegment, dragBase, dragCorner, dragEdge, dragSide, fitTriangle, isTriangle, levelReader, moveShape, pointInPolygon,
-  polygonArea, rotateShape, shapeCentre, shapeCorners, tidyIssues, toWorld, type ArrangeSpec, type Pt,
+  polygonArea, rotateShape, shapeCentre, shapeCorners, toWorld, type ArrangeSpec, type Pt,
 } from '../core';
 import type { Design, Scene, ShapeFigure } from '../core/types';
 import { pathToD } from '../core';
@@ -15,10 +15,11 @@ import { studio, useStudio } from './store';
 import { editorUI, setBrush, setEditorUI, showToast, useEditorUI } from './runtime';
 import { collectSnaps, nearestCurve, nearestPoint, primFigure, snapAlong, snapAngle, type SnapKind, type SnapSet } from './snap';
 import {
-  addArrangedCopies, asShape, checkCorners, copiesFor, convertPolygon, convertible, copySelection, deleteSelection, duplicateSelection, fixCorners, flipSelection,
-  exactlySet, mirrorSelection, putShapes, removeFigures, rotateSelection, selectionPivot, shapesOf, slideDir, tidyShapes,
+  addArrangedCopies, asShape, checkCorners, copiesFor, convertPolygon, convertible, copySelection, deleteSelection, duplicateSelection, flipSelection,
+  mirrorSelection, putShapes, rotateSelection, selectionPivot, shapesOf, slideDir,
 } from './shapeOps';
 import { useT, type TKey } from './i18n';
+import { applyExact, exactJob, exactSummary, jobCount, PICKED_TOL_MM } from './exactOps';
 import { Icon } from './components/Icon';
 import { Sheet } from './components/Sheet';
 import { Segmented } from './components/Segmented';
@@ -190,31 +191,20 @@ export function useShapeTools({ design, scene, active }: ShapeToolsArgs) {
     const snaps = collectSnaps(scene, new Set(shapes.map((f) => f.id)), sriId, nearTol);
     return checkCorners(shapes, snaps, nearTol);
   }, [dragging, scene, shapes, sriId, nearTol]);
-  // slips of the finger: a fraction of a degree off straight, a hair off centre, a near-90° apex, a shape drawn twice
-  const exact = useMemo(() => (scene && shapes.length <= 80 ? exactlySet(scene, shapes, new Set(shapes.map((f) => f.id))) : new Set<string>()), [scene, shapes]);
-  const tidy = useMemo(() => (dragging || !shapes.length || shapes.length > 80 ? [] : tidyIssues(shapes, unitMm, exact)), [dragging, shapes, unitMm, exact]);
-  const nearMisses = checks.filter((c) => c.target).length + tidy.length;
+  // near misses of the picked shapes: made exact all together, keeping what is exact already (see core/exact.ts).
+  // Contacts only: an angle, tilt or position the maker chose is never changed here.
+  const job = useMemo(
+    () => (dragging || !scene || !shapes.length || shapes.length > 80 ? null : exactJob(design, scene, shapes.map((f) => f.id), PICKED_TOL_MM)),
+    [dragging, design, scene, shapes],
+  );
+  const nearMisses = jobCount(job);
 
   const fixNow = useCallback(() => {
     if (!scene) return;
-    const snaps = collectSnaps(scene, new Set(shapes.map((f) => f.id)), sriId, nearTol);
-    const tidied = tidyShapes(shapes, unitMm, exact);
-    // a triangle whose apex angle was just made exact keeps it: its corners only slide along its sides
-    const keep = new Set(tidied.issues.filter((i) => i.kind === 'angle').map((i) => i.id));
-    const r = fixCorners(tidied.shapes, snaps, nearTol, keep);
-    putShapes(r.shapes);
-    removeFigures(tidied.remove);
-    if (tidied.remove.length) setEditorUI({ sel: editorUI.getState().sel.filter((id) => !tidied.remove.includes(id)) });
-    const n = (k: string) => tidied.issues.filter((i) => i.kind === k).length;
-    const parts = [
-      n('tilt') ? t('tidy.tilt', { n: n('tilt') }) : null,
-      n('centre') ? t('tidy.centre', { n: n('centre') }) : null,
-      n('angle') ? t('tidy.angle', { n: n('angle') }) : null,
-      n('twin') ? t('tidy.twin', { n: n('twin') }) : null,
-      r.moved ? t('tidy.corners', { n: r.moved }) : null,
-    ].filter(Boolean);
-    showToast(parts.length ? parts.join(' · ') : t('sel.fixed', { n: 0 }), 'success', 3200);
-  }, [scene, shapes, sriId, nearTol, t, unitMm, exact]);
+    const j = job ?? exactJob(design, scene, shapes.map((f) => f.id), PICKED_TOL_MM);
+    const r = applyExact(j);
+    showToast(exactSummary(r, t), r.left.length ? 'info' : 'success', 3600);
+  }, [job, design, scene, shapes, t]);
 
   /* -- taps pick figures */
   const tapSelect = useCallback(

@@ -345,7 +345,7 @@ const SPECIAL_APEX = [30, 36, 45, 60, 72, 90, 108, 120];
 /**
  * Small slips a finger makes: a shape turned 0.3° off a straight direction, an upright shape a
  * fraction of a millimetre off the centre line, an apex angle a hair off 90° or 60°, and the same
- * shape twice in the same place. `mm` is millimetres per scene unit. Shapes in `keepAngle` keep their angles.
+ * shape twice in the same place (same lean and same visibility: a hidden copy is never a twin of a shown one). `mm` is millimetres per scene unit. Shapes in `keepAngle` keep their angles.
  */
 export function tidyIssues(shapes: ShapeFigure[], mm: number, keepAngle: Set<string> = new Set()): TidyIssue[] {
   const out: TidyIssue[] = [];
@@ -353,7 +353,7 @@ export function tidyIssues(shapes: ShapeFigure[], mm: number, keepAngle: Set<str
   for (const f0 of shapes) {
     let f = { ...f0 };
     // the same shape drawn twice
-    const twin = seen.find((g) => g.lock === f.lock && Math.abs(g.x - f.x) * mm < 0.01 && Math.abs(g.y - f.y) * mm < 0.01 && Math.abs(g.w - f.w) * mm < 0.01 && Math.abs(g.h - f.h) * mm < 0.01 && Math.abs((((g.rotationDeg - f.rotationDeg) % 360) + 540) % 360 - 180) < 0.01);
+    const twin = seen.find((g) => g.lock === f.lock && (g.visible !== false) === (f.visible !== false) && Math.abs(g.skew - f.skew) < 1e-9 && Math.abs(g.x - f.x) * mm < 0.01 && Math.abs(g.y - f.y) * mm < 0.01 && Math.abs(g.w - f.w) * mm < 0.01 && Math.abs(g.h - f.h) * mm < 0.01 && Math.abs((((g.rotationDeg - f.rotationDeg) % 360) + 540) % 360 - 180) < 0.01);
     if (twin) { out.push({ id: f.id, kind: 'twin', fixed: null }); continue; }
     seen.push(f);
     // turned a little off a multiple of 15°

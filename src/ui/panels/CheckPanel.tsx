@@ -1,8 +1,8 @@
 /** ACCURACY: what nearly-but-not-exactly meets, the symmetry of the figure, the directions of its lines, angle guides. */
 import { useMemo } from 'react';
-import { analyse, centreOf } from '../../core';
-import { exactlySet, putShapes, removeFigures, shapesOf, tidyShapes } from '../shapeOps';
-import { showToast } from '../runtime';
+import { analyse } from '../../core';
+import { ALL_TOL_MM, applyExact, exactJob, exactSummary, jobCount, tidyCounts } from '../exactOps';
+import { setEditorUI, showToast } from '../runtime';
 import { updateDesign as update } from '../store';
 import { useT, type TKey } from '../i18n';
 import type { PanelProps } from '../Editor';
@@ -96,32 +96,58 @@ export function CheckPanel({ design, scene }: PanelProps) {
   );
 }
 
-/** One button that puts right every slip of the finger in the whole design. */
+/**
+ * Three separate actions (see core/exact.ts): make near misses exact; tidy slips of the finger, only
+ * when asked; pick shapes drawn twice so the maker can decide. Nothing is ever deleted from here.
+ */
 function TidyAll({ design, scene }: PanelProps) {
   const t = useT();
-  const all = useMemo(() => shapesOf(design, centreOf(design).map((f) => f.id)).filter((f) => f.type === 'shape'), [design]);
-  const r = useMemo(() => tidyShapes(all, scene.unitMm, exactlySet(scene, all, new Set(all.map((f) => f.id)))), [all, scene]);
-  if (!r.issues.length) return null;
-  const n = (k: string) => r.issues.filter((i) => i.kind === k).length;
-  const sub = [
-    n('tilt') ? t('tidy.tilt', { n: n('tilt') }) : null,
-    n('centre') ? t('tidy.centre', { n: n('centre') }) : null,
-    n('angle') ? t('tidy.angle', { n: n('angle') }) : null,
-    n('twin') ? t('tidy.twin', { n: n('twin') }) : null,
-  ].filter(Boolean).join(' · ');
+  const jobs = useMemo(() => {
+    try {
+      return { fix: exactJob(design, scene, null, ALL_TOL_MM), tidy: exactJob(design, scene, null, ALL_TOL_MM, 'tidy') };
+    } catch {
+      return null;
+    }
+  }, [design, scene]);
+  const n = jobCount(jobs?.fix ?? null);
+  const nTidy = jobCount(jobs?.tidy ?? null);
+  const twice = jobs?.tidy.twice ?? [];
+  if (!n && !nTidy && !twice.length) return null;
   return (
-    <Group footer={t('tidy.hint')}>
-      <ButtonRow
-        accent
-        icon={<Icon name="sparkle" />}
-        label={t('tidy.all', { n: r.issues.length })}
-        sub={sub}
-        onClick={() => {
-          putShapes(r.shapes);
-          removeFigures(r.remove);
-          showToast(sub, 'success', 3200);
-        }}
-      />
+    <Group footer={n ? t('exact.hint') : t('tidy.hint')}>
+      {n > 0 && (
+        <ButtonRow
+          accent
+          icon={<Icon name="sparkle" />}
+          label={t('exact.allN', { n })}
+          sub={t('exact.sub')}
+          onClick={() => {
+            const r = applyExact(exactJob(design, scene, null, ALL_TOL_MM));
+            showToast(exactSummary(r, t), r.left.length ? 'info' : 'success', 4200);
+          }}
+        />
+      )}
+      {nTidy > 0 && (
+        <ButtonRow
+          icon={<Icon name="ruler" />}
+          label={t('tidy.all', { n: nTidy })}
+          sub={tidyCounts(jobs?.tidy ?? null, t)}
+          onClick={() => {
+            const r = applyExact(exactJob(design, scene, null, ALL_TOL_MM, 'tidy'));
+            showToast(exactSummary(r, t), r.left.length ? 'info' : 'success', 4200);
+          }}
+        />
+      )}
+      {twice.length > 0 && (
+        <ButtonRow
+          icon={<Icon name="duplicate" />}
+          label={t('tidy.twiceN', { n: twice.length })}
+          onClick={() => {
+            setEditorUI({ sel: twice });
+            showToast(t('tidy.twiceHint'), 'info', 4200);
+          }}
+        />
+      )}
     </Group>
   );
 }
