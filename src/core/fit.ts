@@ -10,7 +10,7 @@
  */
 import type { ShapeFigure } from './types';
 import type { Pt } from './planar';
-import { isTriangle, normaliseShape, rot, toLocal, toWorld } from './shape';
+import { isTriangle, normaliseShape, rot, shapeFacts, toLocal, toWorld } from './shape';
 
 const RAD = Math.PI / 180;
 const MIN = 1e-6;
@@ -33,7 +33,7 @@ export interface FitSpec {
 export interface FitResult {
   shape: ShapeFigure | null;
   /** why there is no answer */
-  error?: 'notTriangle' | 'noCrossing' | 'flat' | 'pointOutside' | 'noSolution';
+  error?: 'notTriangle' | 'noCrossing' | 'flat' | 'pointOutside' | 'noSolution' | 'angleUnsupported';
 }
 
 interface Frame {
@@ -87,11 +87,66 @@ function sideX(fr: Frame, side: 'left' | 'right', py: number): number {
   return side === 'left' ? fr.p - fr.kL * fr.w * t : fr.p + fr.kR * fr.w * t;
 }
 
+/** The apex angle of a triangle as drawn, from its actual corners, whatever its lean (degrees). */
+export const drawnApexAngle = (f: ShapeFigure): number => shapeFacts(f).angles[0];
+
+/**
+ * The width that gives an apex angle `deg` at height `h`, for a triangle whose base reaches kL·w to the
+ * left of the apex and kR·w to its right: isosceles 2h·tan(θ/2), right-angled h·tan(θ), and any lean
+ * with the apex over the base by the one width where atan(kL·w/h) + atan(kR·w/h) = θ. NaN when no
+ * width gives it (a right angle's other corner must be under 90°; an apex beyond the base is not handled).
+ */
+export function widthForAngle(kL: number, kR: number, h: number, deg: number): number {
+  if (!(deg > 0 && deg < 180) || !(h > 0) || kL < -1e-12 || kR < -1e-12) return NaN;
+  if (Math.abs(kL - kR) < 1e-12) return 2 * h * Math.tan((deg / 2) * RAD);
+  if (kL < 1e-12 || kR < 1e-12) return deg < 90 ? (h * Math.tan(deg * RAD)) / Math.max(kL, kR) : NaN;
+  const angle = (w: number) => (Math.atan((kL * w) / h) + Math.atan((kR * w) / h)) / RAD;
+  let lo = 0, hi = h;
+  while (angle(hi) < deg && hi < 1e12) hi *= 2;
+  for (let i = 0; i < 200 && hi - lo > 1e-15 * hi; i++) {
+    const m = (lo + hi) / 2;
+    if (angle(m) < deg) lo = m;
+    else hi = m;
+  }
+  return (lo + hi) / 2;
+}
+
+/**
+ * What the fitted triangle as drawn fails to do, if anything: the point must lie on the actual side
+ * (between the apex and that side's base corner, not on its extension), and an asked-for apex angle
+ * must be the angle between the actual sides.
+ */
+function fitBroken(s: ShapeFigure, spec: FitSpec): FitResult['error'] | null {
+  const fr = frameOf(s);
+  const size = Math.max(1, s.w, s.h);
+  if (spec.through) {
+    const P = toLocal(s, spec.through.p);
+    const side: 'left' | 'right' = fr.kL < 1e-9 ? 'right' : fr.kR < 1e-9 ? 'left' : P.x < fr.p ? 'left' : 'right';
+    const A = { x: fr.p, y: fr.a };
+    const B = { x: side === 'left' ? fr.p - fr.kL * fr.w : fr.p + fr.kR * fr.w, y: fr.b };
+    const dx = B.x - A.x, dy = B.y - A.y, len2 = dx * dx + dy * dy;
+    if (!(len2 > 1e-24)) return 'flat';
+    const t = ((P.x - A.x) * dx + (P.y - A.y) * dy) / len2;
+    if (t < -1e-9 || t > 1 + 1e-9) return 'pointOutside';
+    if (Math.abs(dx * (P.y - A.y) - dy * (P.x - A.x)) / Math.sqrt(len2) > 1e-9 * size) return 'noSolution';
+  }
+  if (spec.width.kind === 'angle' && !(Math.abs(drawnApexAngle(s) - spec.width.deg) <= 1e-6)) return 'angleUnsupported';
+  return null;
+}
+
 /** Fit the triangle as the spec asks. Its direction (rotation) is kept; it only moves along and across its axis. */
 export function fitTriangle(f0: ShapeFigure, spec: FitSpec): FitResult {
   if (!isTriangle(f0)) return { shape: null, error: 'notTriangle' };
   // an equilateral triangle is fitted as an isosceles one, and stays equilateral only if it comes out so
   const res = fitInner(normaliseShape({ ...f0, lock: f0.lock === 'equilateral' ? 'isosceles' : f0.lock }), spec);
+  if (res.shape) {
+    // the answer is checked on the triangle as it will be drawn, never taken on trust
+    const broken = fitBroken(res.shape, spec);
+    if (broken) return { shape: null, error: broken };
+  } else if (spec.width.kind === 'angle') {
+    const fr = frameOf(f0);
+    if (!Number.isFinite(widthForAngle(fr.kL, fr.kR, 1, spec.width.deg))) return { shape: null, error: 'angleUnsupported' };
+  }
   if (res.shape && f0.lock === 'equilateral' && Math.abs(res.shape.h - (res.shape.w * Math.sqrt(3)) / 2) < 1e-9 * Math.max(1, res.shape.w)) res.shape = { ...res.shape, lock: 'equilateral' };
   return res;
 }
@@ -123,11 +178,8 @@ function fitInner(f: ShapeFigure, spec: FitSpec): FitResult {
   const widthOf = (a: number, b: number): number => {
     const r = spec.width;
     if (r.kind === 'width') return r.value;
-    if (r.kind === 'angle') {
-      // the apex angle of an isosceles triangle; for others the same proportion of width to height
-      const t = Math.tan((Math.max(0.5, Math.min(179, r.deg)) / 2) * RAD);
-      return 2 * Math.abs(b - a) * t;
-    }
+    // the width that makes the angle between the actual sides what was asked (NaN if none does)
+    if (r.kind === 'angle') return widthForAngle(fr0.kL, fr0.kR, Math.abs(b - a), r.deg);
     return fr0.w;
   };
 
@@ -161,7 +213,7 @@ function fitInner(f: ShapeFigure, spec: FitSpec): FitResult {
     const b = baseOf(a);
     if (b === null) return { shape: null, error: 'noCrossing' };
     const t = (P.y - a) / (b - a);
-    if (!(t > 1e-9)) return { shape: null, error: 'pointOutside' };
+    if (!(t > 1e-9) || t > 1 + 1e-9) return { shape: null, error: 'pointOutside' };
     const k = side === 'left' ? fr.kL : fr.kR;
     const w = Math.abs(P.x - p) / (k * t);
     const shape = build(a, b, w);
@@ -200,7 +252,7 @@ function fitInner(f: ShapeFigure, spec: FitSpec): FitResult {
   if (change === 'apex') {
     const g = (a: number) => {
       const b = baseOf(a);
-      if (b === null || b - a < MIN || (P.y - a) / (b - a) <= 1e-9) return null;
+      if (b === null || b - a < MIN || (P.y - a) / (b - a) <= 1e-9 || (P.y - a) / (b - a) > 1 + 1e-9) return null;
       return residual(a, b, widthOf(a, b));
     };
     const a = solve1(g, apexOf() ?? fr0.a, span);
@@ -213,7 +265,7 @@ function fitInner(f: ShapeFigure, spec: FitSpec): FitResult {
   const a = apexOf();
   if (a === null) return { shape: null, error: 'noCrossing' };
   const g = (b: number) => {
-    if (b - a < MIN || (P.y - a) / (b - a) <= 1e-9) return null;
+    if (b - a < MIN || (P.y - a) / (b - a) <= 1e-9 || (P.y - a) / (b - a) > 1 + 1e-9) return null;
     return residual(a, b, widthOf(a, b));
   };
   const b = solve1(g, baseOf(a) ?? fr0.b, span);

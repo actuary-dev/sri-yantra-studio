@@ -52,6 +52,8 @@ export interface StudioState {
   settings: Settings;
   /** the open design has unsaved changes */
   dirty: boolean;
+  /** the last write to this device's storage did not go through (full, blocked or absent): work is only in memory */
+  saveFailed: boolean;
 
   /** open a design in the editor (a fresh preset copy or a saved one) */
   open(design: Design): void;
@@ -63,6 +65,8 @@ export interface StudioState {
   redo(): void;
   /** write the open design into the library right now */
   saveNow(): void;
+  /** after a failed save: write the open design and the whole list again */
+  retrySave(): void;
   duplicate(id: string): Design | null;
   rename(id: string, name: string): void;
   remove(id: string): void;
@@ -121,12 +125,15 @@ function readJson(storage: KVStorage | null, key: string): unknown {
   }
 }
 
-function writeJson(storage: KVStorage | null, key: string, value: unknown): void {
-  if (!storage) return;
+/** true only when the value really reached storage */
+function writeJson(storage: KVStorage | null, key: string, value: unknown): boolean {
+  if (!storage) return false;
   try {
     storage.setItem(key, JSON.stringify(value));
+    return true;
   } catch {
-    /* quota or private mode — keep working in memory */
+    /* quota or private mode: keep working in memory, and say so */
+    return false;
   }
 }
 
@@ -200,10 +207,15 @@ export function createStudioStore(options: StudioStoreOptions = {}): StudioStore
   let lastKey: string | null = null;
   let lastTime = 0;
 
-  const persistLibrary = (library: Design[]) => writeJson(storage, DESIGNS_KEY, { version: 1, designs: library });
   const persistSettings = (settings: Settings) => writeJson(storage, SETTINGS_KEY, settings);
 
   const store = createStore<StudioState>()((set, get) => {
+    /** write the list; the warning follows what really happened */
+    const persistLibrary = (library: Design[]): boolean => {
+      const ok = writeJson(storage, DESIGNS_KEY, { version: 1, designs: library });
+      if (get().saveFailed === ok) set({ saveFailed: !ok });
+      return ok;
+    };
     const save = () => {
       if (timer) {
         clearTimeout(timer);
@@ -213,8 +225,10 @@ export function createStudioStore(options: StudioStoreOptions = {}): StudioStore
       if (!design || !dirty) return;
       const copy = clone(design);
       const next = [copy, ...library.filter((d) => d.id !== design.id)];
-      set({ library: next, dirty: false });
-      persistLibrary(next);
+      // the list in memory always has the latest version (still readable here); dirty clears only once it is written
+      set({ library: next });
+      const ok = persistLibrary(next);
+      if (ok && get().design === design) set({ dirty: false });
     };
     const schedule = () => {
       if (timer) clearTimeout(timer);
@@ -233,6 +247,7 @@ export function createStudioStore(options: StudioStoreOptions = {}): StudioStore
       library: loadLibrary(storage),
       settings: loadSettings(storage),
       dirty: false,
+      saveFailed: false,
 
       open(design) {
         save();
@@ -289,6 +304,13 @@ export function createStudioStore(options: StudioStoreOptions = {}): StudioStore
       saveNow() {
         if (get().design) set({ dirty: true });
         save();
+      },
+
+      retrySave() {
+        if (get().design) {
+          set({ dirty: true });
+          save();
+        } else persistLibrary(get().library);
       },
 
       duplicate(id) {
