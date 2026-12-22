@@ -28,6 +28,8 @@ import { readText, targetKey } from './textOps';
 import { ExportSheet, loadExportModule } from './ExportSheet';
 import { HelpSheet } from './HelpSheet';
 import { ArrangeSheet, SelectionBar, useShapeTools } from './ShapeTools';
+import { spotCells, useInsetCheck, withInsetTrial } from './insetOps';
+import { InsetSpot, SPOT_ROOM } from './InsetSpot';
 import { FitSheet, pickAt } from './FitSheet';
 import { ALL_TOL_MM, applyExact, exactJob, exactSummary, jobCount, useExactAll } from './exactOps';
 import {
@@ -105,8 +107,12 @@ export function Editor() {
     if (key !== null) setFitDock((f) => (f.key === key ? (h < f.h ? { key, h } : f) : { key, h }));
   }, []);
 
+  // a spacing being tried for the inner outlines is drawn but not yet part of the design
+  const insetTrial = useEditorUI((s) => s.insetTrial);
+  const insetSpot = useEditorUI((s) => s.insetSpot);
+  const shown = useMemo(() => (insetTrial ? withInsetTrial(design, insetTrial) : design), [design, insetTrial]);
   // the design that feeds the (expensive) scene lags behind fast slider drags
-  const deferred = useDeferredValue(design);
+  const deferred = useDeferredValue(shown);
   const built = useMemo(() => safeBuildScene(deferred, shaper), [deferred, shaper]);
   const lastGood = useRef<Scene | null>(null);
   if (built.scene && built.scene.report.ok) lastGood.current = built.scene;
@@ -125,7 +131,7 @@ export function Editor() {
     return () => clearTimeout(id);
   }, []);
 
-  useEffect(() => () => chooseTool('select', { panel: null, exportOpen: false, helpOpen: false, sel: [], multi: false, arrangeOpen: false, preview: null }), []);
+  useEffect(() => () => chooseTool('select', { panel: null, exportOpen: false, helpOpen: false, sel: [], multi: false, arrangeOpen: false, preview: null, insetTrial: null, insetSpot: false }), []);
 
   // picking a shape anywhere (adding one, tapping it in the list, pasting, Ctrl+A) always goes back to
   // working with shapes, so that colouring, a line, writing or measuring never takes over the next tap
@@ -180,6 +186,7 @@ export function Editor() {
         }
       }
       if (ui.tool === 'line' && ui.lineSel && (k === 'delete' || k === 'backspace')) { done(); deleteLine(ui.lineSel); return; }
+      if (k === 'escape' && (ui.insetTrial || ui.insetSpot)) { done(); setEditorUI({ insetTrial: null, insetSpot: false }); return; }
       if (k === 'escape' && has) { done(); setEditorUI({ sel: [], multi: false, arrangeOpen: false, preview: null }); return; }
       if (!has) return;
       if (k === 'delete' || k === 'backspace') { done(); deleteSelection(); }
@@ -206,6 +213,12 @@ export function Editor() {
   const inUse = useMemo(() => coloursInUse(design), [design]);
 
   const anchors = useMemo(() => (scene ? placeAnchors(scene.anchors) : []), [scene]);
+  const insetCheck = useInsetCheck(shown, insetSpot ? scene : null);
+  const spot = useMemo(() => (insetCheck ? spotCells(insetCheck) : []), [insetCheck]);
+  // what is being tried is never exported: the export sheet works on the design itself
+  useEffect(() => {
+    if (exportOpen) setEditorUI({ insetTrial: null, insetSpot: false });
+  }, [exportOpen]);
   const toolsActive = tool === 'select' && !drawId && !measure;
   const tools = useShapeTools({ design, scene, active: toolsActive });
   const paint = usePaintTool({ design, scene, active: tool === 'paint' });
@@ -310,6 +323,7 @@ export function Editor() {
         {paint.overlay(s)}
         {line.overlay(s)}
         {text.overlay(s)}
+        {insetSpot && scene && insetCheck && <InsetSpot scene={scene} check={insetCheck} cells={spot} s={s} />}
         {(drawId || measure) &&
           anchors.map((a) => (
             <circle key={a.id} cx={a.x} cy={a.y} r={3.5 / s} fill="var(--accent)" stroke="#fff" strokeWidth={1.5 / s} opacity={0.55} />
@@ -325,16 +339,19 @@ export function Editor() {
         ))}
       </g>
     ),
-    [tool, drawId, measure, drawPoints, anchors, tools, paint, line, text],
+    [tool, drawId, measure, drawPoints, anchors, tools, paint, line, text, insetSpot, scene, insetCheck, spot],
   );
 
   const hud = tools.hudText ?? line.hudText ?? text.hudText;
+  const spotAt = insetSpot && scene?.cells ? scene.cells.find((c) => spot.some((x) => x.ring === c.ring && x.index === c.index)) : undefined;
+  const spotKey = spotAt ? `inset:${spotAt.ring}:${spotAt.index}` : null;
   const reveal = useMemo(() => {
+    if (!textEdit && spotAt) return { x: spotAt.incenter.x, y: spotAt.incenter.y, key: spotKey!, ...SPOT_ROOM };
     if (!textEdit || !scene) return null;
     const st = readText(design, scene, textEdit);
     return st && textEdit.kind !== 'ring' ? { x: st.x, y: st.y, key: textEdit.kind === 'new' ? `${textEdit.x},${textEdit.y}` : targetKey(textEdit) } : null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [textEdit]);
+  }, [textEdit, spotKey]);
 
   const toggleText = () => {
     const on = !design.text.visible;

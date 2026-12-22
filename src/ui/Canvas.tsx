@@ -47,7 +47,7 @@ export interface CanvasProps {
   doubleTapFit?: boolean;
   cursor?: string;
   /** bring this place into view when `key` changes */
-  reveal?: { x: number; y: number; key: string } | null;
+  reveal?: { x: number; y: number; key: string; /** room kept clear above it and on each side, screen pixels */ above?: number; beside?: number } | null;
   /** changing this re-fits the drawing (e.g. a different design was opened) */
   resetKey?: string;
   /** distance of the floating buttons from the bottom edge */
@@ -87,6 +87,10 @@ export function Canvas({
   const live = useRef<View | null>(null);
   const committed = useRef<View | null>(null);
   const userMoved = useRef(false);
+  /** counts the hand moves, to tell whether the view was moved since a place was brought into view */
+  const moves = useRef(0);
+  /** the zoomed-in view to go back to once a revealed place is done with */
+  const back = useRef<{ v: View; moves: number } | null>(null);
   const raf = useRef(0);
   const anim = useRef(0);
   /** where a slide in progress is heading */
@@ -218,11 +222,14 @@ export function Canvas({
     if (!reveal) {
       // done: the drawing goes back to where it was
       if (!userMoved.current) fit();
+      else if (back.current?.moves === moves.current) animateTo(back.current.v);
+      back.current = null;
       return;
     }
-    const m = 48;
+    if (back.current?.moves !== moves.current) back.current = { v: { ...v }, moves: moves.current };
+    const m = 48, side = Math.max(m, reveal.beside ?? 0);
     const px = reveal.x * v.s + v.tx, py = reveal.y * v.s + v.ty;
-    const x0 = left + m, x1 = Math.max(x0, size.w - right - m), y0 = top + m, y1 = Math.max(y0, size.h - covered - m);
+    const x0 = left + side, x1 = Math.max(x0, size.w - right - side), y0 = top + Math.max(m, reveal.above ?? 0), y1 = Math.max(y0, size.h - covered - m);
     const dx = px < x0 ? x0 - px : px > x1 ? x1 - px : 0, dy = py < y0 ? y0 - py : py > y1 ? y1 - py : 0;
     if (dx || dy) animateTo({ s: v.s, tx: v.tx + dx, ty: v.ty + dy });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -261,6 +268,7 @@ export function Canvas({
       const wx = (px - b.tx) / b.s, wy = (py - b.ty) / b.s;
       live.current = clampView({ s, tx: px - wx * s, ty: py - wy * s });
       userMoved.current = true;
+      moves.current++;
     },
     [fitView, clampView],
   );
@@ -323,6 +331,7 @@ export function Canvas({
       } else {
         live.current = clampView({ s: g.start.s, tx: g.start.tx + dx, ty: g.start.ty + dy });
         userMoved.current = true;
+        moves.current++;
         schedule();
       }
     } else if (g.mode === 'pinch' && pts.current.size >= 2) {
@@ -335,6 +344,7 @@ export function Canvas({
       const wx = (g.m0.x - g.start.tx) / g.start.s, wy = (g.m0.y - g.start.ty) / g.start.s;
       live.current = clampView({ s, tx: m.x - wx * s, ty: m.y - wy * s });
       userMoved.current = true;
+      moves.current++;
       schedule();
     }
   };
@@ -416,6 +426,7 @@ export function Canvas({
       const dy = e.key === 'ArrowUp' ? d : e.key === 'ArrowDown' ? -d : 0;
       live.current = clampView({ ...v, tx: v.tx + dx, ty: v.ty + dy });
       userMoved.current = true;
+      moves.current++;
     } else handled = false;
     if (handled) {
       e.preventDefault();
