@@ -185,6 +185,11 @@ function primEl(p: Prim, key: string, unitMm: number, minSw: number) {
   }
 }
 
+/** Some of the primitives of a drawing at their true line widths, to be placed inside another svg. */
+export function TruePrims({ prims, unitMm }: { prims: Prim[]; unitMm: number }) {
+  return <>{prims.map((p, i) => primEl(p, String(i), unitMm, 0))}</>;
+}
+
 interface SegmentProps {
   prims: Prim[];
   sig: string;

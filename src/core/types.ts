@@ -803,6 +803,8 @@ export interface Scene {
   linework: Prim[];
   /** guide lines and circles (never printed): things snap to them and to where they cross the drawing */
   construction?: { segs: SceneLine[]; circles: { x: number; y: number; r: number }[] };
+  /** the 43 cells of the Sri Yantra as placed (scene units), when one is drawn */
+  cells?: { ring: number; index: number; pts: { x: number; y: number }[]; incenter: { x: number; y: number }; inradius: number }[];
   ink: string;
   paper: string;
 }

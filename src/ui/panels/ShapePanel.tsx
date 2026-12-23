@@ -13,6 +13,7 @@ import { SliderRow } from '../components/SliderRow';
 import { Stepper } from '../components/Stepper';
 import { Switch } from '../components/Switch';
 import { Icon } from '../components/Icon';
+import { InsetCheck } from './InsetCheck';
 
 type Key = 'ravi' | 'kuja' | 'shani' | 'ketu';
 const KEYS: Key[] = ['ravi', 'kuja', 'shani', 'ketu'];
@@ -308,13 +309,15 @@ export function ShapePanel({ design, scene }: PanelProps) {
             <SliderRow
               label={t('shape.cellGap')}
               value={design.cells.insetGapMm}
-              min={0.2}
+              min={0.05}
               max={10}
               step={0.05}
               log
               display={`${design.cells.insetGapMm.toFixed(2)} mm`}
+              numeric={{ digits: 3, suffix: 'mm' }}
               onChange={(v) => update((d) => { d.cells.insetGapMm = v; }, { coalesceKey: 'cells:gap' })}
             />
+            <InsetCheck design={design} scene={scene} />
           </Block>
         )}
       </Group>
