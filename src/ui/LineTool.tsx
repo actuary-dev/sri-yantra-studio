@@ -8,9 +8,10 @@ import { buildScene, carryPaint, cleanPaint, distToSegment, drawnCopies, lineDir
 import type { Design, DrawnLine, Scene } from '../core/types';
 import { newId } from '../presets';
 import { studio } from './store';
-import { editorUI, setEditorUI, useEditorUI } from './runtime';
+import { editorUI, setEditorUI, showToast, useEditorUI } from './runtime';
 import { collectSnaps, nearestPoint, snapAlong, snapAngle, snapPoint, type SnapKind, type SnapSet } from './snap';
 import { useT, type TKey } from './i18n';
+import { joinLines, pickedSegments, triangleOfLines, type LinePick } from './lineOps';
 
 const RAD = Math.PI / 180;
 const GRAB = 22;
@@ -47,10 +48,25 @@ export function deleteLine(id: string): void {
   setEditorUI({ lineSel: null });
 }
 
+/** Corners of a joined triangle may lie this far out; beyond it the lines are as good as parallel. */
+export const joinReach = (scene: Scene) => scene.extent * 3;
+
+/** Replace the three picked lines by one triangle, and pick it so that it can be moved and shaped at once. */
+export function joinPicked(scene: Scene): boolean {
+  const picks = editorUI.getState().lineJoin ?? [];
+  let id: string | null = null;
+  updateLines(scene, (d) => { id = joinLines(d, picks, joinReach(scene)); });
+  if (!id) return false;
+  // picking a shape puts the shape tool back in hand
+  setEditorUI({ lineJoin: null, sel: [id] });
+  return true;
+}
+
 export function useLineTool({ design, scene, active }: { design: Design; scene: Scene | null; active: boolean }) {
   const t = useT();
   const start = useEditorUI((s) => s.lineStart);
   const sel = useEditorUI((s) => s.lineSel);
+  const join = useEditorUI((s) => s.lineJoin);
   const look = useEditorUI((s) => s.lineLook);
   const [draft, setDraft] = useState<{ a: Pt; b: Pt } | null>(null);
   const [hint, setHint] = useState<{ p: Pt; kind: SnapKind | 'angle' | null } | null>(null);
@@ -69,6 +85,12 @@ export function useLineTool({ design, scene, active }: { design: Design; scene: 
   useEffect(() => {
     if (sel && !lines.some((l) => l.id === sel)) setEditorUI({ lineSel: null });
   }, [sel, lines]);
+  useEffect(() => {
+    // undo may take a picked line away
+    if (!join) return;
+    const left = pickedSegments(lines, join).map((g) => g.pick);
+    if (left.length !== join.length) setEditorUI({ lineJoin: left });
+  }, [join, lines]);
 
   // where ends may jump to; the line being changed is left out, so that it does not stick to itself
   const snapsAll = useMemo(() => (active && scene ? collectSnaps(scene, new Set(), null, 0.05) : null), [active, scene]);
@@ -94,14 +116,14 @@ export function useLineTool({ design, scene, active }: { design: Design; scene: 
     return h ? { p: h.p, kind: h.kind } : { p: want, kind: null };
   }, [snapsAll]);
 
-  const hitLine = useCallback((x: number, y: number, s: number): string | null => {
-    let best: { id: string; d: number } | null = null;
+  const hitLine = useCallback((x: number, y: number, s: number): LinePick | null => {
+    let best: (LinePick & { d: number }) | null = null;
     for (const l of design.lines ?? [])
-      for (const [a, b] of drawnCopies(l)) {
+      drawnCopies(l).forEach(([a, b], copy) => {
         const d = distToSegment({ x, y }, a, b);
-        if (d <= 14 / s && (!best || d < best.d)) best = { id: l.id, d };
-      }
-    return best?.id ?? null;
+        if (d <= 14 / s && (!best || d < best.d)) best = { id: l.id, copy, d };
+      });
+    return best;
   }, [design.lines]);
 
   const add = useCallback((a: Pt, b: Pt) => {
@@ -117,6 +139,7 @@ export function useLineTool({ design, scene, active }: { design: Design; scene: 
   const dragTest = useCallback((x: number, y: number, s: number): boolean => {
     if (!active || !scene) return false;
     const ui = editorUI.getState();
+    if (ui.lineJoin) return false;
     const l = ui.lineSel ? (studio.getState().design?.lines ?? []).find((q) => q.id === ui.lineSel) : undefined;
     frozen.current = null;
     if (l) {
@@ -193,22 +216,31 @@ export function useLineTool({ design, scene, active }: { design: Design; scene: 
 
   const onTap = useCallback((x: number, y: number, s: number) => {
     const ui = editorUI.getState();
+    if (ui.lineJoin) {
+      const hit = hitLine(x, y, s);
+      if (!hit) return;
+      const rest = ui.lineJoin.filter((p) => p.id !== hit.id || p.copy !== hit.copy);
+      if (rest.length < ui.lineJoin.length) setEditorUI({ lineJoin: rest });
+      else if (rest.length < 3) setEditorUI({ lineJoin: [...rest, { id: hit.id, copy: hit.copy }] });
+      else showToast(t('line.joinFull'), 'info', 2200);
+      return;
+    }
     if (ui.lineStart) {
       add(ui.lineStart, settle({ x, y }, s, ui.lineStart).p);
       setDraft(null);
       setHint(null);
       return;
     }
-    const id = hitLine(x, y, s);
-    if (id) setEditorUI({ lineSel: id });
+    const hit = hitLine(x, y, s);
+    if (hit) setEditorUI({ lineSel: hit.id });
     else if (ui.lineSel) setEditorUI({ lineSel: null });
     else setEditorUI({ lineStart: settle({ x, y }, s).p });
-  }, [add, hitLine, settle]);
+  }, [add, hitLine, settle, t]);
 
   const onHover = useCallback((p: { x: number; y: number; s: number } | null) => {
     if (drag.current) return;
     const ui = editorUI.getState();
-    if (!p) {
+    if (!p || ui.lineJoin) {
       setHint(null);
       if (!ui.lineStart) setDraft(null);
       return;
@@ -220,10 +252,16 @@ export function useLineTool({ design, scene, active }: { design: Design; scene: 
 
   const overlay = useCallback((s: number) => {
     if (!active) return null;
+    const joined = join ? pickedSegments(design.lines, join) : [];
+    const tri = joined.length === 3 && scene ? triangleOfLines(joined.map((g) => g.seg), joinReach(scene)) : null;
     const mm = look.lineMm ?? design.triangles.lineMm;
     const copies = draft ? drawnCopies({ id: '', ax: draft.a.x, ay: draft.a.y, bx: draft.b.x, by: draft.b.y, repeat: look.repeat, mirror: look.mirror, lineMm: mm }) : [];
     return (
       <g pointerEvents="none">
+        {tri && 'corners' in tri && <polygon points={tri.corners.map((p) => `${p.x},${p.y}`).join(' ')} fill="var(--accent)" fillOpacity={0.12} stroke="var(--accent)" strokeWidth={2 / s} strokeDasharray={`${6 / s} ${4 / s}`} strokeLinejoin="round" />}
+        {joined.map(({ pick, seg: [a, b] }) => (
+          <line key={`j${pick.id}:${pick.copy}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="var(--accent)" strokeWidth={6 / s} strokeLinecap="round" opacity={0.45} />
+        ))}
         {copies.map(([a, b], i) => (
           <line key={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={look.guide ? '#2f80ed' : look.color ?? 'var(--accent)'} strokeWidth={look.guide ? 1.6 / s : Math.max(mm / unitMm, 2 / s)} strokeDasharray={look.guide ? `${6 / s} ${4 / s}` : undefined} strokeLinecap="round" opacity={i === 0 ? 1 : 0.55} />
         ))}
@@ -240,7 +278,7 @@ export function useLineTool({ design, scene, active }: { design: Design; scene: 
         )}
       </g>
     );
-  }, [active, draft, hint, look, design.triangles.lineMm, picked, start, unitMm]);
+  }, [active, draft, hint, look, join, scene, design.lines, design.triangles.lineMm, picked, start, unitMm]);
 
   const shown = draft ?? (drag.current && picked ? { a: { x: picked.ax, y: picked.ay }, b: { x: picked.bx, y: picked.by } } : null);
   const hudText = active && shown && Math.hypot(shown.a.x - shown.b.x, shown.a.y - shown.b.y) > 1e-6

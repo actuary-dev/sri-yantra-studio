@@ -2,8 +2,9 @@
  * Exact work on single lines and guide lines: length, direction, distance from the centre,
  * stretching across the drawing, and copies at an exact spacing. Scene units (y down).
  */
-import type { DrawnLine } from '../core/types';
-import type { Pt } from '../core';
+import type { Design, DrawnLine } from '../core/types';
+import { centreOf, cleanPaint, drawnCopies, shapeFromPoints, type Pt } from '../core';
+import { newId, shapeFigure } from '../presets';
 
 const RAD = Math.PI / 180;
 
@@ -116,4 +117,81 @@ export function parallelCopies(l: DrawnLine, count: number, gap: number, sides: 
       out.push(rest);
     }
   return out;
+}
+
+/* ------------------------------------------------ three lines → a triangle */
+
+/** One drawn copy of a line: a line repeated around the centre is picked copy by copy. */
+export interface LinePick {
+  id: string;
+  /** index into drawnCopies(line) */
+  copy: number;
+}
+
+export type JoinProblem = 'parallel' | 'point' | 'far';
+
+/** The picked copies that still exist, with their ends. */
+export function pickedSegments(lines: DrawnLine[] | undefined, picks: LinePick[]): { pick: LinePick; line: DrawnLine; seg: [Pt, Pt] }[] {
+  return picks.flatMap((pick) => {
+    const line = (lines ?? []).find((l) => l.id === pick.id);
+    const seg = line && drawnCopies(line)[pick.copy];
+    return line && seg ? [{ pick, line, seg }] : [];
+  });
+}
+
+/**
+ * The triangle whose sides lie along three lines. Each line is lengthened or trimmed to where it meets
+ * the other two; none is turned or moved. `reach` = how far from the centre a corner may be.
+ */
+export function triangleOfLines(segs: [Pt, Pt][], reach = Infinity): { corners: [Pt, Pt, Pt] } | { problem: JoinProblem } {
+  const meet = ([a, b]: [Pt, Pt], [c, d]: [Pt, Pt]): Pt | null => {
+    const ux = b.x - a.x, uy = b.y - a.y, vx = d.x - c.x, vy = d.y - c.y;
+    const cross = ux * vy - uy * vx;
+    if (Math.abs(cross) <= 1e-4 * Math.hypot(ux, uy) * Math.hypot(vx, vy)) return null;
+    const k = ((c.x - a.x) * vy - (c.y - a.y) * vx) / cross;
+    return { x: a.x + ux * k, y: a.y + uy * k };
+  };
+  // each corner is opposite the side of the same number
+  const P = meet(segs[1], segs[2]), Q = meet(segs[2], segs[0]), R = meet(segs[0], segs[1]);
+  if (!P || !Q || !R) return { problem: 'parallel' };
+  if ([P, Q, R].some((p) => Math.hypot(p.x, p.y) > reach)) return { problem: 'far' };
+  const longest = Math.max(Math.hypot(P.x - Q.x, P.y - Q.y), Math.hypot(Q.x - R.x, Q.y - R.y), Math.hypot(R.x - P.x, R.y - P.y));
+  const area2 = Math.abs((Q.x - P.x) * (R.y - P.y) - (Q.y - P.y) * (R.x - P.x));
+  if (longest < 1e-3 || area2 / longest < 1e-3) return { problem: 'point' };
+  return { corners: [P, Q, R] };
+}
+
+/**
+ * Put one triangle in the place of three picked lines (changes `d`); returns its id, or null when the lines
+ * make no triangle. It takes the look of the first printed line. Guide lines stay where they are, and so
+ * do the copies of a repeated line that were not picked, as single lines.
+ */
+export function joinLines(d: Design, picks: LinePick[], reach = Infinity): string | null {
+  const got = pickedSegments(d.lines, picks);
+  if (got.length !== 3) return null;
+  const tri = triangleOfLines(got.map((g) => g.seg), reach);
+  if ('problem' in tri) return null;
+  // the longest side is the base, so that the apex always stands over it
+  const c = tri.corners;
+  const side = (i: number) => Math.hypot(c[(i + 1) % 3].x - c[(i + 2) % 3].x, c[(i + 1) % 3].y - c[(i + 2) % 3].y);
+  const top = [0, 1, 2].reduce((m, i) => (side(i) > side(m) ? i : m), 0);
+  const look = got.find((g) => !g.line.guide)?.line;
+  const id = newId('f');
+  const base = shapeFigure(id, 'free', 1, { lineMm: look?.lineMm ?? d.triangles.lineMm });
+  d.centre = [...centreOf(d), shapeFromPoints(base, c[top], c[(top + 1) % 3], c[(top + 2) % 3])];
+
+  const dash = look?.dash && look.dash !== 'solid' ? look.dash : undefined;
+  if (look?.color || dash) {
+    const paint = cleanPaint(d.paint);
+    d.paint = { ...paint, lines: [...paint.lines, { scope: 'shape', id: `fig:${id}`, style: { ...(look?.color ? { color: look.color } : {}), ...(dash ? { dash } : {}) } }] };
+  }
+
+  d.lines = (d.lines ?? []).flatMap((l) => {
+    const used = new Set(got.filter((g) => g.line.id === l.id).map((g) => g.pick.copy));
+    if (!used.size || l.guide) return [l];
+    const { mirror: _mirror, ...rest } = l;
+    void _mirror;
+    return drawnCopies(l).flatMap(([a, b], i) => (used.has(i) ? [] : [{ ...rest, id: newId('l'), ax: a.x, ay: a.y, bx: b.x, by: b.y, repeat: 1 }]));
+  });
+  return id;
 }
