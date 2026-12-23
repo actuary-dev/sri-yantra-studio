@@ -68,10 +68,28 @@ function SaveFailedBar() {
   );
 }
 
+/** Says what another tab did, once this one is being looked at. */
+function useTabNotes() {
+  const t = useT();
+  const note = useStudio((s) => s.tabNote);
+  useEffect(() => {
+    if (!note) return;
+    const show = () => {
+      if (document.visibilityState !== 'visible') return;
+      studio.setState({ tabNote: null });
+      showToast(t(note.kind === 'conflict' ? 'tabs.conflict' : 'tabs.deleted', { name: note.name }), 'info', 9000);
+    };
+    show();
+    document.addEventListener('visibilitychange', show);
+    return () => document.removeEventListener('visibilitychange', show);
+  }, [note, t]);
+}
+
 export function App() {
   const screen = useStudio((s) => s.screen);
   const hasDesign = useStudio((s) => s.design !== null);
   const lang = useLang();
+  useTabNotes();
   useEffect(() => {
     document.documentElement.lang = lang;
   }, [lang]);

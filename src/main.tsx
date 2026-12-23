@@ -1,7 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './ui/App';
-import { studio } from './ui/store';
+import { DESIGNS_KEY, studio } from './ui/store';
 import { ensureShaper } from './ui/runtime';
 import { FONT_FILES } from './text';
 import './ui/styles.css';
@@ -41,6 +41,14 @@ const flush = () => studio.flush();
 window.addEventListener('pagehide', flush);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') flush();
+  else studio.sync();
+});
+// the same app open in another tab: show what it saves, and never write over it
+window.addEventListener('storage', (e) => {
+  if (e.key === DESIGNS_KEY) studio.sync({ live: true });
+});
+window.addEventListener('pageshow', (e) => {
+  if (e.persisted) studio.sync();
 });
 // work that could not be written to this device: ask before the page goes
 window.addEventListener('beforeunload', (e) => {
