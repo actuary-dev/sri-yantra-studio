@@ -12,7 +12,7 @@ import type { ExportOptions } from './types';
 
 export type { ExportFormat, ExportOptions, PageSize, Placement } from './types';
 export { PAGE_SIZES, sceneToSvg, sceneToDxf, sceneToPdf, sceneToPng, pngPixelSize };
-export { computePlacement, filteredPrims } from './layout';
+export { computePlacement, filteredPrims, printOf } from './layout';
 
 export const DEFAULT_EXPORT: ExportOptions = {
   format: 'pdf', page: null, marginMm: 10, fitToPage: false, lineOnly: false, hairline: false,

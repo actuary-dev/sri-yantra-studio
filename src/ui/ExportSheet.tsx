@@ -13,6 +13,7 @@ import { Switch } from './components/Switch';
 import { Stepper } from './components/Stepper';
 import { Icon } from './components/Icon';
 import { saveDesignFile } from './files';
+import { checkInsets, insetStatus } from './insetOps';
 
 type ExportModule = typeof import('../export');
 
@@ -132,6 +133,21 @@ function ExportSheetInner({ open, onClose, design, scene, mod }: ExportSheetProp
     }
   }, [scene, opts, design.sizeMm]);
 
+  // the inner outlines as they come out on the page: its scale and final line widths, Hairline included
+  const insetLine = useMemo(() => {
+    if (!scene) return null;
+    try {
+      const check = checkInsets(design, scene, mod.printOf(scene, opts));
+      if (!check) return null;
+      // a centreline drawing: what is drawn is known, how wide it is cut is not
+      if (opts.format === 'dxf') return { text: t('insets.exportDxf', { n: check.report.full, of: check.report.cells }), ok: check.report.missing.length === 0 };
+      const st = insetStatus(check, t);
+      return { text: t('insets.export', { status: st.text }), ok: st.ok };
+    } catch {
+      return null;
+    }
+  }, [scene, opts, design, mod, t]);
+
   const summary = [
     opts.format.toUpperCase(),
     opts.page
@@ -187,6 +203,7 @@ function ExportSheetInner({ open, onClose, design, scene, mod }: ExportSheetProp
           <p className="export-summary" aria-live="polite">
             {summary}
           </p>
+          {insetLine && <p className={`export-insets${insetLine.ok ? '' : ' is-warn'}`}>{insetLine.text}</p>}
           <button type="button" className="btn btn--filled btn--block btn--large" onClick={run} disabled={busy}>
             {busy ? <span className="spinner" aria-hidden="true" /> : <Icon name="share" />}
             <span>{busy ? t('export.working') : t('export.save')}</span>

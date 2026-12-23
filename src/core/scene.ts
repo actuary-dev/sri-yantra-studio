@@ -11,6 +11,7 @@ import { arcPath, crescentPath, freeLoops, symbolPath, validMerges } from './sha
 import { insetCorners, isTriangle, shapeCorners, triangleRows } from './shape';
 import { solveGeometry, TRI, TRI_NAMES, TRI_SANSKRIT, TRI_UP, type Solved } from './solver';
 import { trianglePoints } from './triangle';
+import { insetScale } from './insets';
 import { applyPaint, cleanPaint, drawnRules } from './paint';
 import type { Anchor, CentreFigure, Design, DrawnLine, GeometryReport, LotusBand, PathCmd, Prim, Scene, SceneLine, TriangleInfo } from './types';
 import { buildBands } from '../outer';
@@ -31,9 +32,10 @@ export function centreOf(design: Pick<Design, 'centre'>): CentreFigure[] {
   return Array.isArray(design.centre) ? design.centre : [{ id: 'sri', type: 'sri', visible: true, radius: 1 }];
 }
 
+/** The triangle `distance` inside its sides, or null once too little of it is left (see insets.ts). */
 function insetTriangle(pts: Pt[], centre: Pt, inradius: number, distance: number): Pt[] | null {
-  const k = 1 - distance / inradius;
-  if (!(k > 0.12)) return null;
+  const k = insetScale(inradius, distance);
+  if (k === null) return null;
   return pts.map((p) => ({ x: centre.x + (p.x - centre.x) * k, y: centre.y + (p.y - centre.y) * k }));
 }
 
@@ -490,6 +492,7 @@ export function buildScene(design: Design, shaper?: Shaper): Scene {
   const spec = cleanPaint(design.paint);
   const painted = applyPaint(prims, { areas: spec.areas, lines: [...drawnRules(drawn), ...spec.lines] }, { unitMm, ink, paper });
   let scene: Scene = { prims: painted === prims ? [...prims] : painted, extent, unitMm, anchors, report, lines: segs, rounds, linework: prims, ink, paper, construction };
+  if (fig && centre.some((f) => f.type === 'sri')) scene.cells = fig.cells;
 
   if (design.text.visible) {
     scene.prims.push(...gridText);

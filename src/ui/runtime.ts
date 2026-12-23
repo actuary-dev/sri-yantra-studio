@@ -107,6 +107,10 @@ interface EditorUIState {
   fitPick: 'apex' | 'base' | 'through' | null;
   /** what the last such tap picked */
   fitPicked: { target: 'apex' | 'base' | 'through'; pick: import('../core').Picked } | null;
+  /** a spacing (or line weight, or centre size) shown on the drawing for the inner outlines, not yet kept */
+  insetTrial: import('./insetOps').InsetTrial | null;
+  /** the cells that limit the inner outlines are pointed out on the drawing */
+  insetSpot: boolean;
 }
 
 export const editorUI = createStore<EditorUIState>()(() => ({
@@ -134,6 +138,8 @@ export const editorUI = createStore<EditorUIState>()(() => ({
   fitOpen: false,
   fitPick: null,
   fitPicked: null,
+  insetTrial: null,
+  insetSpot: false,
 }));
 
 /** Figures copied with Ctrl+C / Copy, kept while the app is open (also across designs). */

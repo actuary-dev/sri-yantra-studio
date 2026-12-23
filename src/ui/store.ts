@@ -8,6 +8,8 @@ import type { Design } from '../core/types';
 import { extentOf } from '../core/scene';
 import { heldSize } from '../core/size';
 import type { ExportOptions } from '../export';
+import { bodyOf, mergeLibraries, sameDesigns } from './mergeLibraries';
+import { translate } from './i18n';
 
 export type Lang = 'en' | 'hi';
 export type Screen = 'gallery' | 'editor';
@@ -36,10 +38,19 @@ export const SETTINGS_KEY = 'sriyantra.settings.v1';
 export const UNDO_LIMIT = 100;
 /** updates with the same coalesce key closer together than this form one undo step */
 export const COALESCE_MS = 1200;
+/** how many tabs' write counts are remembered beside the saved list */
+const MAX_WRITERS = 200;
 
 export interface UpdateOptions {
   /** consecutive updates with the same key (e.g. one slider drag) become a single undo step */
   coalesceKey?: string;
+}
+
+/** what another tab did that the person here should know about */
+export interface TabNote {
+  /** both tabs changed one design: the other version was kept as a copy with this name; or the open design was deleted there */
+  kind: 'conflict' | 'deleted';
+  name: string;
 }
 
 export interface StudioState {
@@ -54,6 +65,7 @@ export interface StudioState {
   dirty: boolean;
   /** the last write to this device's storage did not go through (full, blocked or absent): work is only in memory */
   saveFailed: boolean;
+  tabNote: TabNote | null;
 
   /** open a design in the editor (a fresh preset copy or a saved one) */
   open(design: Design): void;
@@ -90,6 +102,12 @@ export interface StudioStoreOptions {
 export type StudioStore = StoreApi<StudioState> & {
   /** run any pending autosave immediately */
   flush(): void;
+  /**
+   * Take in what other tabs have saved. `live` is for the browser's storage event: a tab
+   * still running a version without write counts saves its whole old list at every change,
+   * so that is taken in later, once, instead of each time.
+   */
+  sync(opts?: { live?: boolean }): void;
 };
 
 const DEFAULT_SETTINGS: Settings = { lang: 'en', exportOptions: null, translit: false, snap: true, palette: 'tradition', recent: [] };
@@ -137,8 +155,45 @@ function writeJson(storage: KVStorage | null, key: string, value: unknown): bool
   }
 }
 
+/** The saved list as last read or written. */
+interface Saved {
+  raw: string | null;
+  designs: Design[];
+  /** how many times each tab had written when this list was made (null: written by a version that did not count) */
+  writers: Record<string, number> | null;
+}
+
+function readRaw(storage: KVStorage | null): string | null {
+  try {
+    return storage?.getItem(DESIGNS_KEY) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function parseSaved(raw: string | null): Saved {
+  let data: unknown = null;
+  try {
+    data = raw ? (JSON.parse(raw) as unknown) : null;
+  } catch {
+    /* damaged: treated as an empty list */
+  }
+  const w = data && typeof data === 'object' ? (data as { writers?: unknown }).writers : null;
+  const writers = w && typeof w === 'object' ? Object.fromEntries(Object.entries(w).filter((e): e is [string, number] => typeof e[1] === 'number')) : null;
+  return { raw, designs: designsIn(data), writers };
+}
+
+/** `later` was made by a tab that had already seen everything in `earlier` */
+function builtOn(later: Saved, earlier: Saved): boolean {
+  const seen = later.writers;
+  return !!seen && Object.entries(earlier.writers ?? {}).every(([tab, n]) => (seen[tab] ?? 0) >= n);
+}
+
 export function loadLibrary(storage: KVStorage | null): Design[] {
-  const data = readJson(storage, DESIGNS_KEY);
+  return parseSaved(readRaw(storage)).designs;
+}
+
+function designsIn(data: unknown): Design[] {
   const list = Array.isArray(data) ? data : data && typeof data === 'object' ? (data as { designs?: unknown }).designs : null;
   if (!Array.isArray(list)) return [];
   // unknown schemas are ignored (never crash on old/foreign data)
@@ -207,14 +262,77 @@ export function createStudioStore(options: StudioStoreOptions = {}): StudioStore
   let lastKey: string | null = null;
   let lastTime = 0;
 
+  /*
+   * Other tabs write the same list. `last` is the list this tab has already taken in, so
+   * anything else found in storage is news from another tab and is merged before writing.
+   * Each list carries a count of every tab's writes; a list that lacks our own latest one
+   * crossed with it, and is merged from `prev`, the list both writes started from.
+   */
+  const tabId = `t${Math.random().toString(36).slice(2, 10)}`;
+  let writes = 0;
+  let last = parseSaved(readRaw(storage));
+  let prev: Saved | null = null;
+  let writers: Record<string, number> = { ...last.writers };
+  let sync: (live?: boolean) => void;
+
   const persistSettings = (settings: Settings) => writeJson(storage, SETTINGS_KEY, settings);
 
   const store = createStore<StudioState>()((set, get) => {
     /** write the list; the warning follows what really happened */
     const persistLibrary = (library: Design[]): boolean => {
-      const ok = writeJson(storage, DESIGNS_KEY, { version: 1, designs: library });
+      const next = { ...writers };
+      delete next[tabId]; // re-added last: the longest silent tabs are forgotten first
+      next[tabId] = ++writes;
+      for (const old of Object.keys(next).slice(0, -MAX_WRITERS)) delete next[old];
+      const ok = writeJson(storage, DESIGNS_KEY, { version: 1, designs: library, writers: next });
+      if (ok) {
+        prev = last;
+        last = { raw: readRaw(storage), designs: library, writers: next };
+        writers = next;
+      }
       if (get().saveFailed === ok) set({ saveFailed: !ok });
       return ok;
+    };
+    /** the stored list, when another tab has changed it (an emptied or unreadable one is not news: ours is kept) */
+    const news = (): Saved | null => {
+      const raw = readRaw(storage);
+      return raw === null || raw === last.raw ? null : parseSaved(raw);
+    };
+    /** this tab's list with another tab's changes merged in; the open design must be in it if it has unsaved changes */
+    const mergeIn = (found: Saved, mine: Design[]): Design[] => {
+      const base = builtOn(found, last) ? last : prev && builtOn(found, prev) ? prev : null;
+      const lang = get().settings.lang;
+      const { list, copies } = mergeLibraries(base?.designs ?? [], mine, found.designs, (name) => translate(lang, 'tabs.copyName', { name }));
+      prev = last;
+      last = found;
+      writers = { ...writers };
+      for (const [tab, n] of Object.entries(found.writers ?? {})) writers[tab] = Math.max(n, writers[tab] ?? 0);
+      if (copies.length) set({ tabNote: { kind: 'conflict', name: copies[0].name } });
+      return list;
+    };
+    /** show the merged version of the open design; undo goes back to what was here */
+    const follow = (merged: Design) => {
+      const { design, past } = get();
+      if (!design || bodyOf(merged) === bodyOf(design)) return;
+      breakCoalesce();
+      set({ design: clone(merged), past: [...past, design].slice(-UNDO_LIMIT), future: [] });
+    };
+    sync = (live = false) => {
+      const found = news();
+      if (!found || (live && !found.writers)) return;
+      const { design, dirty, library } = get();
+      if (design && dirty) {
+        save();
+        return;
+      }
+      const next = mergeIn(found, library);
+      set({ library: next });
+      const open = design && next.find((d) => d.id === design.id);
+      if (open) follow(open);
+      else if (design && library.some((d) => d.id === design.id)) set({ tabNote: { kind: 'deleted', name: design.name } });
+      // written again only when the stored list lacks something of ours
+      if (!sameDesigns(next, found.designs)) persistLibrary(next);
+      else if (get().saveFailed) set({ saveFailed: false });
     };
     const save = () => {
       if (timer) {
@@ -224,11 +342,21 @@ export function createStudioStore(options: StudioStoreOptions = {}): StudioStore
       const { design, library, dirty } = get();
       if (!design || !dirty) return;
       const copy = clone(design);
-      const next = [copy, ...library.filter((d) => d.id !== design.id)];
+      const mine = [copy, ...library.filter((d) => d.id !== design.id)];
+      const found = news();
+      let next = found ? mergeIn(found, mine) : mine;
+      let kept = next.find((d) => d.id === design.id);
+      if (!kept) {
+        // deleted in another tab, but saving it here asks for it to be kept
+        kept = copy;
+        next = [copy, ...next];
+      }
       // the list in memory always has the latest version (still readable here); dirty clears only once it is written
       set({ library: next });
       const ok = persistLibrary(next);
-      if (ok && get().design === design) set({ dirty: false });
+      if (get().design !== design) return;
+      follow(kept);
+      if (ok) set({ dirty: false });
     };
     const schedule = () => {
       if (timer) clearTimeout(timer);
@@ -244,15 +372,19 @@ export function createStudioStore(options: StudioStoreOptions = {}): StudioStore
       design: null,
       past: [],
       future: [],
-      library: loadLibrary(storage),
+      library: last.designs,
       settings: loadSettings(storage),
       dirty: false,
       saveFailed: false,
+      tabNote: null,
 
       open(design) {
         save();
+        sync();
         breakCoalesce();
-        set({ design: clone(design), past: [], future: [], screen: 'editor', dirty: false });
+        // a saved design opens at its newest version, even from a list drawn before another tab changed it
+        const newest = get().library.find((d) => d.id === design.id) ?? design;
+        set({ design: clone(newest), past: [], future: [], screen: 'editor', dirty: false });
       },
 
       close() {
@@ -310,10 +442,14 @@ export function createStudioStore(options: StudioStoreOptions = {}): StudioStore
         if (get().design) {
           set({ dirty: true });
           save();
-        } else persistLibrary(get().library);
+        } else {
+          sync();
+          persistLibrary(get().library);
+        }
       },
 
       duplicate(id) {
+        sync();
         const src = get().library.find((d) => d.id === id);
         if (!src) return null;
         const t = now();
@@ -333,6 +469,7 @@ export function createStudioStore(options: StudioStoreOptions = {}): StudioStore
       rename(id, name) {
         const clean = name.trim();
         if (!clean) return;
+        sync();
         const t = now();
         const next = get().library.map((d) => (d.id === id ? { ...d, name: clean, updatedAt: t } : d));
         set({ library: next });
@@ -342,6 +479,11 @@ export function createStudioStore(options: StudioStoreOptions = {}): StudioStore
       },
 
       remove(id) {
+        const shown = get().library.find((d) => d.id === id);
+        sync();
+        const current = get().library.find((d) => d.id === id);
+        // another tab changed it since it was shown here: that newer work was not what was meant
+        if (!current || (shown && bodyOf(shown) !== bodyOf(current))) return;
         const next = get().library.filter((d) => d.id !== id);
         set({ library: next });
         persistLibrary(next);
@@ -387,6 +529,7 @@ export function createStudioStore(options: StudioStoreOptions = {}): StudioStore
 
       importDesigns(list) {
         save();
+        sync();
         const t = now();
         const lib = get().library;
         const added: Design[] = [];
@@ -417,7 +560,11 @@ export function createStudioStore(options: StudioStoreOptions = {}): StudioStore
   return Object.assign(store, {
     flush() {
       const s = store.getState();
-      if (s.dirty) s.saveNow();
+      if (s.design && s.dirty) s.saveNow();
+      else sync();
+    },
+    sync(opts?: { live?: boolean }) {
+      sync(opts?.live);
     },
   });
 }

@@ -218,3 +218,353 @@ describe('a save that does not reach storage', () => {
     expect(s().saveFailed).toBe(false);
   });
 });
+
+describe('the app open in two tabs', () => {
+  const names = (list: { name: string }[]) => list.map((d) => d.name).sort();
+  const fresh = (storage: KVStorage) => createStudioStore({ storage }).getState().library;
+  /** storage already holding these designs, and two tabs that have both read it */
+  function twoTabs(...saved: string[]) {
+    const storage = new FakeStorage();
+    const designs = saved.map((name) => createDesign({ name }));
+    storage.setItem(DESIGNS_KEY, JSON.stringify({ version: 1, designs }));
+    const c = clock(Date.now() + 1000);
+    const tab = () => createStudioStore({ storage, now: () => c.advance(1000) });
+    return { storage, designs, a: tab(), b: tab() };
+  }
+
+  it('keeps a different new design made in each tab', () => {
+    const storage = new FakeStorage();
+    const a = createStudioStore({ storage });
+    const b = createStudioStore({ storage });
+    a.getState().open(createDesign({ name: 'New A' }));
+    a.getState().update((d) => { d.name = 'From tab A'; });
+    b.getState().open(createDesign({ name: 'New B' }));
+    b.getState().update((d) => { d.name = 'From tab B'; });
+    a.flush();
+    b.flush();
+    expect(names(fresh(storage))).toEqual(['From tab A', 'From tab B']);
+    expect(b.getState().tabNote).toBeNull();
+  });
+
+  it('keeps an edit to a different saved design made in each tab', () => {
+    const { storage, designs, a, b } = twoTabs('One', 'Two');
+    a.getState().open(designs[0]);
+    b.getState().open(designs[1]);
+    a.getState().update((d) => { d.guides.marma = true; });
+    b.getState().update((d) => { d.guides.axes = true; });
+    a.flush();
+    b.flush();
+    const lib = fresh(storage);
+    expect(lib.length).toBe(2);
+    expect(lib.find((d) => d.id === designs[0].id)!.guides.marma).toBe(true);
+    expect(lib.find((d) => d.id === designs[1].id)!.guides.axes).toBe(true);
+  });
+
+  it('keeps both versions when the same design is edited in both tabs', () => {
+    const { storage, designs, a, b } = twoTabs('Master');
+    a.getState().open(designs[0]);
+    b.getState().open(designs[0]);
+    a.getState().update((d) => { d.triangles.lineMm = 1.25; });
+    b.getState().update((d) => { d.triangles.lineMm = 2.5; });
+    a.flush();
+    b.flush();
+    const lib = fresh(storage);
+    expect(lib.length).toBe(2);
+    const kept = lib.find((d) => d.id === designs[0].id)!;
+    const copy = lib.find((d) => d.id !== designs[0].id)!;
+    // the tab that saves keeps its own; the other tab's becomes the copy
+    expect([kept.name, kept.triangles.lineMm]).toEqual(['Master', 2.5]);
+    expect([copy.name, copy.triangles.lineMm]).toEqual(['Master (from another tab)', 1.25]);
+    expect(b.getState().tabNote).toEqual({ kind: 'conflict', name: 'Master (from another tab)' });
+    expect(b.getState().dirty).toBe(false);
+    expect(b.getState().design).toEqual(kept);
+
+    // more saves of the same work do not add more copies
+    b.getState().update((d) => { d.triangles.lineMm = 3; });
+    b.flush();
+    expect(fresh(storage).length).toBe(2);
+  });
+
+  it('names the kept copy in Hindi when the app is in Hindi', () => {
+    const { storage, designs, a, b } = twoTabs('Master');
+    b.getState().setLang('hi');
+    a.getState().open(designs[0]);
+    b.getState().open(designs[0]);
+    a.getState().update((d) => { d.triangles.lineMm = 1.25; });
+    b.getState().update((d) => { d.triangles.lineMm = 2.5; });
+    a.flush();
+    b.flush();
+    expect(names(fresh(storage))).toEqual(['Master', 'Master (दूसरे टैब से)']);
+  });
+
+  it('a design deleted in one tab does not come back when the other tab saves something else', () => {
+    const { storage, designs, a, b } = twoTabs('Deleted', 'Edited');
+    a.getState().remove(designs[0].id);
+    b.getState().open(designs[1]);
+    b.getState().update((d) => { d.guides.marma = true; });
+    b.flush();
+    expect(names(fresh(storage))).toEqual(['Edited']);
+    expect(names(b.getState().library)).toEqual(['Edited']);
+  });
+
+  it('work on a design that was deleted in the other tab is kept', () => {
+    const { storage, designs, a, b } = twoTabs('Shared');
+    b.getState().open(designs[0]);
+    b.getState().update((d) => { d.guides.marma = true; });
+    a.getState().remove(designs[0].id);
+    b.flush();
+    expect(fresh(storage).map((d) => [d.name, d.guides.marma])).toEqual([['Shared', true]]);
+  });
+
+  it('deleting from a list that is out of date does not delete newer work', () => {
+    const { storage, designs, a, b } = twoTabs('Shared');
+    b.getState().open(designs[0]);
+    b.getState().update((d) => { d.guides.marma = true; });
+    b.flush();
+    a.getState().remove(designs[0].id);
+    expect(fresh(storage).map((d) => d.guides.marma)).toEqual([true]);
+    // the list now shows that newer version, and deleting it works
+    a.getState().remove(designs[0].id);
+    expect(fresh(storage)).toEqual([]);
+  });
+
+  it('a rename in one tab and an edit in the other end up in one design', () => {
+    for (const renameFirst of [true, false]) {
+      const { storage, designs, a, b } = twoTabs('Old name');
+      b.getState().open(designs[0]);
+      b.getState().update((d) => { d.guides.marma = true; });
+      if (renameFirst) a.getState().rename(designs[0].id, 'New name');
+      b.flush();
+      if (!renameFirst) a.getState().rename(designs[0].id, 'New name');
+      expect(fresh(storage).map((d) => [d.name, d.guides.marma])).toEqual([['New name', true]]);
+
+      // the open design took the new name too, so its next save does not undo the rename
+      b.sync();
+      b.getState().update((d) => { d.guides.axes = true; });
+      b.flush();
+      expect(fresh(storage).map((d) => [d.name, d.guides.axes])).toEqual([['New name', true]]);
+    }
+  });
+
+  it('renaming in one tab and again in the other keeps the later name, without a second drawing', () => {
+    const { storage, designs, a, b } = twoTabs('Old');
+    a.getState().rename(designs[0].id, 'First');
+    b.getState().rename(designs[0].id, 'Second');
+    expect(names(fresh(storage))).toEqual(['Second']);
+  });
+
+  it('duplicates and imported designs from both tabs are kept', () => {
+    const { storage, designs, a, b } = twoTabs('One');
+    a.getState().duplicate(designs[0].id);
+    b.getState().importDesigns([createDesign({ name: 'Imported' })]);
+    expect(names(fresh(storage))).toEqual(['Imported', 'One', 'One (2)']);
+  });
+
+  it('an open list shows what the other tab saved, renamed and deleted', () => {
+    const { designs, a, b } = twoTabs('One', 'Two');
+    a.getState().open(createDesign({ name: 'Three' }));
+    a.getState().saveNow();
+    a.getState().rename(designs[0].id, 'Uno');
+    a.getState().remove(designs[1].id);
+    b.sync();
+    expect(names(b.getState().library)).toEqual(['Three', 'Uno']);
+  });
+
+  it('a design open and unchanged here follows the other tab, as one undo step, and is not written again', () => {
+    const { storage, designs, a, b } = twoTabs('Shared');
+    b.getState().open(designs[0]);
+    a.getState().open(designs[0]);
+    a.getState().update((d) => { d.triangles.lineMm = 1.25; });
+    a.flush();
+    const raw = storage.getItem(DESIGNS_KEY);
+    b.sync();
+    expect(b.getState().design!.triangles.lineMm).toBe(1.25);
+    expect(b.getState().dirty).toBe(false);
+    expect(storage.getItem(DESIGNS_KEY)).toBe(raw);
+    // editing here now builds on the other tab's version: no copy
+    b.getState().update((d) => { d.guides.marma = true; });
+    b.flush();
+    expect(fresh(storage).map((d) => [d.triangles.lineMm, d.guides.marma])).toEqual([[1.25, true]]);
+    b.getState().undo();
+    b.getState().undo();
+    expect(b.getState().design!.triangles.lineMm).toBe(0.5);
+  });
+
+  it('unsaved work here is saved, not replaced, when the other tab changes the same design', () => {
+    const { storage, designs, a, b } = twoTabs('Shared');
+    a.getState().open(designs[0]);
+    b.getState().open(designs[0]);
+    b.getState().update((d) => { d.triangles.lineMm = 2.5; });
+    a.getState().update((d) => { d.triangles.lineMm = 1.25; });
+    a.flush();
+    b.sync();
+    expect(b.getState().design!.triangles.lineMm).toBe(2.5);
+    expect(new Map(fresh(storage).map((d) => [d.name, d.triangles.lineMm]))).toEqual(new Map([['Shared', 2.5], ['Shared (from another tab)', 1.25]]));
+    // the first tab moves on to the version that kept the name, and finds its own in the list
+    a.sync();
+    expect(a.getState().design!.triangles.lineMm).toBe(2.5);
+    expect(a.getState().library.length).toBe(2);
+  });
+
+  it('says so when the open design was deleted in the other tab, and keeps it open', () => {
+    const { storage, designs, a, b } = twoTabs('Shared');
+    b.getState().open(designs[0]);
+    a.getState().remove(designs[0].id);
+    b.sync();
+    expect(b.getState().design!.name).toBe('Shared');
+    expect(b.getState().tabNote).toEqual({ kind: 'deleted', name: 'Shared' });
+    b.getState().close();
+    expect(fresh(storage)).toEqual([]);
+  });
+
+  it('opening from a list entry that is out of date opens the newest version', () => {
+    const { storage, designs, a, b } = twoTabs('Shared');
+    a.getState().open(designs[0]);
+    a.getState().update((d) => { d.triangles.lineMm = 1.25; });
+    a.flush();
+    b.getState().open(designs[0]);
+    expect(b.getState().design!.triangles.lineMm).toBe(1.25);
+    b.getState().update((d) => { d.guides.marma = true; });
+    b.flush();
+    expect(fresh(storage).length).toBe(1);
+  });
+
+  it('a failed write keeps both tabs’ work in memory and a retry saves both', () => {
+    const { storage, designs, a, b } = twoTabs('Shared');
+    a.getState().open(designs[0]);
+    a.getState().update((d) => { d.triangles.lineMm = 1.25; });
+    a.flush();
+    const setItem = storage.setItem.bind(storage);
+    storage.setItem = () => { throw new Error('QuotaExceededError'); };
+    const before = storage.getItem(DESIGNS_KEY);
+    b.getState().open(createDesign({ name: 'Unwritten' }));
+    b.getState().saveNow();
+    expect(b.getState().saveFailed).toBe(true);
+    expect(b.getState().dirty).toBe(true);
+    expect(names(b.getState().library)).toEqual(['Shared', 'Unwritten']);
+    expect(storage.getItem(DESIGNS_KEY)).toBe(before);
+
+    storage.setItem = setItem;
+    b.getState().retrySave();
+    expect(b.getState().saveFailed).toBe(false);
+    expect(b.getState().dirty).toBe(false);
+    expect(names(fresh(storage))).toEqual(['Shared', 'Unwritten']);
+    expect(fresh(storage).find((d) => d.name === 'Shared')!.triangles.lineMm).toBe(1.25);
+  });
+
+  it('a list emptied or damaged from outside does not empty this tab', () => {
+    for (const bad of [null, 'garbage{']) {
+      const { storage, a } = twoTabs('One', 'Two');
+      if (bad === null) storage.data.delete(DESIGNS_KEY);
+      else storage.data.set(DESIGNS_KEY, bad);
+      a.sync();
+      expect(names(a.getState().library)).toEqual(['One', 'Two']);
+      a.getState().open(createDesign({ name: 'Three' }));
+      a.getState().saveNow();
+      expect(names(fresh(storage))).toEqual(['One', 'Three', 'Two']);
+    }
+  });
+
+  it('a tab still running the old version, writing its whole list, does not wipe out newer work', () => {
+    const { storage, designs, a } = twoTabs('One', 'Two');
+    a.getState().open(createDesign({ name: 'Made in the new version' }));
+    a.getState().saveNow();
+    a.getState().rename(designs[0].id, 'Renamed');
+    // the old version knows nothing of the new design or the rename, and writes no `writers`
+    const old = [{ ...designs[1], guides: { ...designs[1].guides, marma: true } }, designs[0]];
+    storage.setItem(DESIGNS_KEY, JSON.stringify({ version: 1, designs: old }));
+    a.sync({ live: true }); // waits: an old tab writes again at every change
+    a.sync();
+    const lib = fresh(storage);
+    expect(names(lib)).toContain('Made in the new version');
+    expect(names(lib)).toContain('Renamed');
+    expect(lib.some((d) => d.guides.marma)).toBe(true);
+  });
+
+  it('loads a list saved before this version unchanged, and the old version can still read what is written', () => {
+    const { storage, designs, a } = twoTabs('One', 'Two');
+    expect([...a.getState().library].sort((x, y) => x.name.localeCompare(y.name))).toEqual(designs);
+    a.getState().rename(designs[0].id, 'Uno');
+    const data = JSON.parse(storage.getItem(DESIGNS_KEY)!) as { version: number; designs: unknown[] };
+    expect(data.version).toBe(1);
+    expect(data.designs.length).toBe(2);
+  });
+});
+
+describe('two tabs writing at the same moment', () => {
+  /**
+   * Browsers give each tab its own view of localStorage: a write shows at once in
+   * the tab that made it, and reaches the others a moment later. Writes that cross
+   * leave the last one in storage.
+   */
+  class Shared {
+    value: string | null = null;
+    views: { seen: string | null; pending: string | null }[] = [];
+    view(): KVStorage {
+      const v = { seen: this.value, pending: null as string | null };
+      this.views.push(v);
+      return {
+        getItem: (k) => (k === DESIGNS_KEY ? v.seen : null),
+        setItem: (k, s) => {
+          if (k === DESIGNS_KEY) v.seen = v.pending = s;
+        },
+      };
+    }
+    /** let every waiting write through, in tab order */
+    settle() {
+      for (const v of this.views) {
+        if (v.pending !== null) this.value = v.pending;
+        v.pending = null;
+      }
+      for (const v of this.views) v.seen = this.value;
+    }
+    names() {
+      return (JSON.parse(this.value!) as { designs: { name: string }[] }).designs.map((d) => d.name).sort();
+    }
+  }
+  function crossed(tabs: number, saved: ReturnType<typeof createDesign>[]) {
+    const shared = new Shared();
+    shared.value = JSON.stringify({ version: 1, designs: saved });
+    const c = clock(Date.now() + 1000);
+    const stores = Array.from({ length: tabs }, () => createStudioStore({ storage: shared.view(), now: () => c.advance(1000) }));
+    /** pass changes round until nobody writes any more */
+    const settle = () => {
+      for (let i = 0; i < 6; i++) {
+        shared.settle();
+        stores.forEach((s) => s.sync({ live: true }));
+        if (shared.views.every((v) => v.pending === null)) return i;
+      }
+      throw new Error('the tabs keep writing');
+    };
+    return { shared, stores, settle };
+  }
+
+  it('the tab whose write was lost puts its work back', () => {
+    const saved = [createDesign({ name: 'One' }), createDesign({ name: 'Two' })];
+    const { shared, stores: [a, b], settle } = crossed(2, saved);
+    // an earlier write each, so both have a history
+    a.getState().rename(saved[0].id, 'One.');
+    settle();
+    b.getState().rename(saved[1].id, 'Two.');
+    settle();
+    a.getState().rename(saved[0].id, 'One from A');
+    b.getState().rename(saved[1].id, 'Two from B');
+    settle();
+    expect(shared.names()).toEqual(['One from A', 'Two from B']);
+    expect(a.getState().library.map((d) => d.name).sort()).toEqual(['One from A', 'Two from B']);
+    expect(b.getState().library.map((d) => d.name).sort()).toEqual(['One from A', 'Two from B']);
+  });
+
+  it('keeps both versions of one design, and a deletion, with a third tab watching', () => {
+    const saved = [createDesign({ name: 'Same' }), createDesign({ name: 'Gone' })];
+    const { shared, stores: [a, b, watcher], settle } = crossed(3, saved);
+    a.getState().rename(saved[0].id, 'Same A');
+    a.getState().remove(saved[1].id);
+    settle();
+    a.getState().rename(saved[0].id, 'Same A2');
+    b.getState().rename(saved[0].id, 'Same B');
+    settle();
+    expect(shared.names()).toEqual(['Same A2', 'Same B (from another tab)']);
+    for (const s of [a, b, watcher]) expect(s.getState().library.map((d) => d.name).sort()).toEqual(shared.names());
+  });
+});

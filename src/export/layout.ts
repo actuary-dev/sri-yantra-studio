@@ -19,6 +19,14 @@ export function computePlacement(scene: Scene, opts: ExportOptions): Placement {
   return { pageW, pageH, scale, cx: pageW / 2, cy: pageH / 2 };
 }
 
+/**
+ * How the drawing comes out on the page: millimetres per scene unit and the final width of
+ * each line, Hairline included. buildItems draws with exactly these widths.
+ */
+export function printOf(scene: Scene, opts: ExportOptions, pl: Placement = computePlacement(scene, opts)): { unitMm: number; width(mm: number): number } {
+  return { unitMm: pl.scale, width: (mm) => (opts.hairline ? HAIRLINE_MM : (mm * pl.scale) / scene.unitMm) };
+}
+
 const sameColour = (a: string | null, b: string) => !!a && a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /** Prims that survive the include/lineOnly options, in painting order. */
@@ -62,7 +70,7 @@ export function buildItems(scene: Scene, opts: ExportOptions, pl: Placement = co
         default: return ['Z'];
       }
     });
-  const widthMm = (mm: number) => (opts.hairline ? HAIRLINE_MM : (mm * k) / scene.unitMm);
+  const widthMm = printOf(scene, opts, pl).width;
   const col = (c: string | null) => (c && opts.lineOnly ? BLACK : c);
   const mapGradient = (g: Gradient): Gradient =>
     g.type === 'linear'

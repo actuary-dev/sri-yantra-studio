@@ -12,6 +12,9 @@ engraving (DXF, SVG) and large-format printing (PDF, PNG).
 * **Accuracy:** a check that finds lines which nearly, but not exactly, meet in a point, and
   corners that stop just off a line or circle, with the gap in millimetres. Also symmetry,
   line directions, angle guide lines and a ruler that reads any length or angle on the drawing.
+* **Inner outlines:** a line inside each of the 43 small triangles, counted at the finished size:
+  how many are drawn, how many close up, and which spacings, line weights or centre size keep
+  every one open. Try a change on the drawing before keeping it.
 * **Rings:** circles, lotus rings, bead rings, mantra rings, the bhupura with its gates.
 * **True millimetres:** the centre, the guides and every length keep their size when rings
   change; the overall width grows or shrinks instead (or hold the width, if you prefer).
