@@ -395,7 +395,7 @@ export function GuideLines({ design }: PanelProps) {
   const ringMm = Number(g.ringMm) || 0;
   const guideCount = (design.lines ?? []).filter((l) => l.guide).length;
   const drawGuide = () => {
-    setEditorUI({ lineLook: { ...editorUI.getState().lineLook, guide: true }, lineSel: null, lineStart: null });
+    setEditorUI({ lineLook: { ...editorUI.getState().lineLook, guide: true }, lineSel: null, lineJoin: null, lineStart: null });
     const phone = typeof window !== 'undefined' && !!window.matchMedia && !window.matchMedia('(min-width: 900px)').matches;
     chooseTool('line', phone ? { panel: null } : {});
   };

@@ -23,6 +23,7 @@ engraving (DXF, SVG) and large-format printing (PDF, PNG).
   kept in every export, and patterns are real lines that an engraving machine can follow.
 * **Lines:** draw single lines anywhere, snapped to corners, crossings and exact angles, and
   repeat or mirror them around the centre. They divide the spaces they cross.
+  Any three of them can be joined into one triangle.
 * **Text:** tap a space and type; Enter goes to the next space. Sanskrit letters and numbers
   at every crossing, in every space, on every petal, or anywhere — each with its own size,
   angle, colour and font. Latin letters can be turned into Sanskrit as you type. One button

@@ -163,10 +163,10 @@ export function Editor() {
       }
       if (ui.exportOpen || ui.helpOpen) return;
       if (k === 'escape' && ui.fitPick) { done(); setEditorUI({ fitPick: null }); return; }
-      if (k === 'escape' && (ui.textEdit || ui.lineStart || ui.lineSel || ui.picking || ui.erasing)) {
+      if (k === 'escape' && (ui.textEdit || ui.lineStart || ui.lineSel || ui.lineJoin || ui.picking || ui.erasing)) {
         done();
         finishText();
-        setEditorUI({ lineStart: null, lineSel: null, picking: false, erasing: false });
+        setEditorUI({ lineStart: null, lineSel: null, lineJoin: null, picking: false, erasing: false });
         return;
       }
       if (k === 'escape' && (ui.tool !== 'select' || ui.measure)) { done(); pickTool('select'); return; }

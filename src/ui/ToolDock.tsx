@@ -4,14 +4,14 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Dash, Design, DrawnLine, FontId, Scene } from '../core/types';
-import { lightness } from '../core';
+import { drawnCopies, lightness } from '../core';
 import { FONT_FILES, QUICK_INSERTS, type Shaper } from '../text';
 import { studio, useStudio } from './store';
 import { chooseTool, setBrush, setEditorUI, showToast, useEditorUI, type PaintTarget, type Reach, type ToolId } from './runtime';
 import { paletteOf } from './palettes';
 import { neighbour, readText, removeText, targetKey, writeText, type TextPatch } from './textOps';
-import { deleteLine, updateLines } from './LineTool';
-import { extended, lineFacts, parallelCopies, throughCentre, withAngle, withLength, withOffset } from './lineOps';
+import { deleteLine, joinPicked, joinReach, updateLines } from './LineTool';
+import { extended, lineFacts, parallelCopies, pickedSegments, throughCentre, triangleOfLines, withAngle, withLength, withOffset } from './lineOps';
 import { newId } from '../presets';
 import { NumberField } from './components/NumberField';
 import { editText, finishText } from './TextTool';
@@ -155,6 +155,31 @@ function PaintStrip({ wide, inUse }: { wide: boolean; inUse: string[] }) {
 
 const MM_MIN = 0.05, MM_MAX = 5;
 
+/** Shown in place of the line strip while three lines are being picked for a triangle. */
+function JoinStrip({ design, scene }: { design: Design; scene: Scene }) {
+  const t = useT();
+  const picks = useEditorUI((s) => s.lineJoin) ?? [];
+  const got = pickedSegments(design.lines, picks);
+  const tri = got.length === 3 ? triangleOfLines(got.map((g) => g.seg), joinReach(scene)) : null;
+  const problem = tri && 'problem' in tri ? tri.problem : null;
+  return (
+    <div className="strip material" role="toolbar" aria-label={t('line.join')}>
+      <div className="strip-row">
+        <p className="strip-title" role="status">{problem ? t(`line.join.${problem}`) : tri ? t('line.joinReady') : t('line.joinHint', { n: got.length })}</p>
+        <button type="button" className="text-btn small" onClick={() => setEditorUI({ lineJoin: null })}>{t('common.cancel')}</button>
+      </div>
+      <div className="strip-row">
+        <button
+          type="button" className={`reach-btn${tri && !problem ? ' is-on' : ''}`} disabled={!tri || !!problem}
+          onClick={() => { if (joinPicked(scene)) showToast(t('line.joined'), 'success', 2600); }}
+        >
+          <span>△ {t('line.joinMake')}</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function LineStrip({ design, scene }: { design: Design; scene: Scene }) {
   const t = useT();
   const sel = useEditorUI((s) => s.lineSel);
@@ -265,6 +290,11 @@ function LineStrip({ design, scene }: { design: Design; scene: Scene }) {
           <Icon name="grid" size={18} />
           <span>{t('line.guide')}</span>
         </button>
+        {(design.lines ?? []).reduce((n, l) => n + drawnCopies(l).length, 0) >= 3 && (
+          <button type="button" className="reach-btn" title={t('line.joinSub')} onClick={() => setEditorUI({ lineJoin: line ? [{ id: line.id, copy: 0 }] : [], lineSel: null, lineStart: null })}>
+            <span>△ {t('line.join')}</span>
+          </button>
+        )}
         <span className="strip-space" />
         {line && (
           <button type="button" className={`reach-btn${exact ? ' is-on' : ''}`} aria-expanded={exact} onClick={() => setExact(!exact)}>
@@ -553,10 +583,12 @@ export function ToolDock({ design, scene, shaper, bottom, wide, compact, inUse, 
   const t = useT();
   const tool = useEditorUI((s) => s.tool);
   const measure = useEditorUI((s) => s.measure);
+  const joining = useEditorUI((s) => s.lineJoin !== null);
   const ref = useRef<HTMLDivElement>(null);
   const active: DockTool = measure ? 'measure' : tool;
   const key = useRef<string | null>(null);
-  key.current = compact ? null : active;
+  // the strip for joining is shorter; the drawing stays where it is while lines are picked
+  key.current = compact || (active === 'line' && joining) ? null : active;
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -572,7 +604,7 @@ export function ToolDock({ design, scene, shaper, bottom, wide, compact, inUse, 
   return (
     <div className="dock" ref={ref} style={{ bottom: bottom + (compact ? 6 : 12) }}>
       {active === 'paint' && <PaintStrip wide={wide} inUse={inUse} />}
-      {active === 'line' && <LineStrip design={design} scene={scene} />}
+      {active === 'line' && (joining ? <JoinStrip design={design} scene={scene} /> : <LineStrip design={design} scene={scene} />)}
       {active === 'text' && <TextStrip design={design} scene={scene} shaper={shaper} />}
       {!compact && (
         <div className="tools material" role="toolbar" aria-label={t('tool.tools')}>

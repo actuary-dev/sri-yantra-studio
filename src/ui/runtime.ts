@@ -77,6 +77,8 @@ interface EditorUIState {
   lineStart: { x: number; y: number } | null;
   /** the drawn line being changed */
   lineSel: string | null;
+  /** lines picked to be joined into a triangle; null = not joining */
+  lineJoin: import('./lineOps').LinePick[] | null;
   /** how the next drawn line looks */
   lineLook: { lineMm: number | null; color: string | null; dash: Dash; repeat: number; mirror: boolean; guide: boolean };
   /** the piece of lettering being written or changed */
@@ -116,6 +118,7 @@ export const editorUI = createStore<EditorUIState>()(() => ({
   brush: { color: '#b3261e', area: { kind: 'solid' }, outline: null, line: { dash: 'solid' }, lineScope: 'piece', reach: 'one' },
   lineStart: null,
   lineSel: null,
+  lineJoin: null,
   lineLook: { lineMm: null, color: null, dash: 'solid', repeat: 1, mirror: false, guide: false },
   textEdit: null,
   drawFigureId: null,
@@ -151,7 +154,7 @@ export function setBrush(patch: Partial<Brush>): void {
 /** Change tool; whatever the last tool was in the middle of is dropped. */
 export function chooseTool(tool: ToolId, more: Partial<EditorUIState> = {}): void {
   editorUI.setState({
-    tool, picking: false, erasing: false, lineStart: null, lineSel: null, textEdit: null, drawFigureId: null, measure: null,
+    tool, picking: false, erasing: false, lineStart: null, lineSel: null, lineJoin: null, textEdit: null, drawFigureId: null, measure: null,
     ...(tool === 'select' ? {} : { sel: [], multi: false, arrangeOpen: false, preview: null }),
     ...more,
   });
