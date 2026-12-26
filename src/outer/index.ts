@@ -16,6 +16,8 @@ export interface OuterContext {
   paper: string;
   /** when true, bands with a `fill` colour paint it; otherwise line-work only */
   filled: boolean;
+  /** only `extent` is wanted: the petals are measured but not drawn */
+  measure?: boolean;
 }
 
 export interface OuterResult {

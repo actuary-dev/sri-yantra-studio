@@ -1,5 +1,5 @@
 /** The editor screen: top bar, live canvas, panels (bottom sheets or inspector). */
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { angleAt, lineDirection } from '../core';
 import type { Design, Scene } from '../core/types';
 import { Canvas, type Insets } from './Canvas';
@@ -7,7 +7,7 @@ import { studio, useStudio } from './store';
 import { chooseTool, editorUI, setBrush, setEditorUI, showToast, useEditorUI, useShaper, type PanelId } from './runtime';
 import { placeAnchors, safeBuildScene } from './sceneUtil';
 import { useT } from './i18n';
-import { useElementHeight, useKeyboardInset, useMediaQuery } from './hooks';
+import { useElementHeight, useKeyboardInset, useMediaQuery, usePacedValue } from './hooks';
 import { Icon, type IconName } from './components/Icon';
 import { Sheet } from './components/Sheet';
 import { Segmented } from './components/Segmented';
@@ -111,8 +111,8 @@ export function Editor() {
   const insetTrial = useEditorUI((s) => s.insetTrial);
   const insetSpot = useEditorUI((s) => s.insetSpot);
   const shown = useMemo(() => (insetTrial ? withInsetTrial(design, insetTrial) : design), [design, insetTrial]);
-  // the design that feeds the (expensive) scene lags behind fast slider drags
-  const deferred = useDeferredValue(shown);
+  // the design that feeds the (expensive) scene may skip some steps of a fast slider drag
+  const deferred = usePacedValue(shown);
   const built = useMemo(() => safeBuildScene(deferred, shaper), [deferred, shaper]);
   const lastGood = useRef<Scene | null>(null);
   if (built.scene && built.scene.report.ok) lastGood.current = built.scene;

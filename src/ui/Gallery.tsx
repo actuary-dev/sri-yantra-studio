@@ -1,5 +1,5 @@
 /** Home screen: starting designs and the user's saved yantras. */
-import { memo, useState } from 'react';
+import { memo, useLayoutEffect, useState } from 'react';
 import type { Design } from '../core/types';
 import { PRESETS, PRESET_CATEGORIES, presetText, type Preset } from '../presets';
 import { YantraView } from './YantraView';
@@ -59,16 +59,34 @@ function openPreset(p: Preset, errorText: string) {
   }
 }
 
+/** Where the gallery was left when a design was opened, to come back to the same place. */
+const left: { tab: 'designs' | 'mine'; y: number } = { tab: 'designs', y: 0 };
+
+const sectionId = (cat: string) => `designs-${cat}`;
+
 export function Gallery() {
   const t = useT();
   const lang = useLang();
   const library = useStudio((s) => s.library);
-  const [tab, setTab] = useState<'designs' | 'mine'>('designs');
+  const [tab, setTab] = useState(left.tab);
   const [menuFor, setMenuFor] = useState<Design | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<Design | null>(null);
   const [renaming, setRenaming] = useState<Design | null>(null);
   const [help, setHelp] = useState(false);
   const [dropping, setDropping] = useState(false);
+  useLayoutEffect(() => {
+    window.scrollTo(0, left.y);
+    return () => {
+      left.y = window.scrollY;
+    };
+  }, []);
+  useLayoutEffect(() => {
+    left.tab = tab;
+  }, [tab]);
+  const jumpTo = (cat: string) => {
+    const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    document.getElementById(sectionId(cat))?.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
+  };
   const doImport = (read: Promise<unknown[]>) => importFrom(read, t, () => setTab('mine'));
   const saveFile = async (d: Design) => {
     try {
@@ -150,8 +168,15 @@ export function Gallery() {
         {tab === 'designs' ? (
           <>
             <p className="gallery-intro">{t('gallery.intro')}</p>
+            <nav className="gallery-jump" aria-label={t('gallery.jump')}>
+              {PRESET_CATEGORIES.map((cat) => (
+                <button key={cat} type="button" className="pill-btn" onClick={() => jumpTo(cat)}>
+                  {t(`gallery.cat.${cat}`)}
+                </button>
+              ))}
+            </nav>
             {PRESET_CATEGORIES.map((cat) => (
-              <section key={cat} aria-label={t(`gallery.cat.${cat}`)}>
+              <section key={cat} id={sectionId(cat)} className="gallery-section" aria-label={t(`gallery.cat.${cat}`)}>
                 <h2 className="group-title" style={{ margin: '22px 4px 10px', fontSize: 15 }}>{t(`gallery.cat.${cat}`)}</h2>
                 <div className="card-grid">
                   {PRESETS.filter((p) => p.category === cat).map((p) => {

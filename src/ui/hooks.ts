@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 export function useMediaQuery(query: string): boolean {
   const get = () => (typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(query).matches : false);
@@ -30,6 +30,47 @@ export function useViewportSize(): { w: number; h: number } {
     };
   }, []);
   return size;
+}
+
+/** the longest pause between two redraws, however slow the device */
+const MAX_PAUSE_MS = 250;
+
+/**
+ * The latest value, taken over at a pace the device can keep: after each change that was
+ * costly to draw, the next waits about as long as that one took. Unlike useDeferredValue,
+ * which can put the redraw off until a drag ends, this keeps the drawing moving with it.
+ */
+export function usePacedValue<T>(value: T): T {
+  const [held, setHeld] = useState(value);
+  const latest = useRef(value);
+  latest.current = value;
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const started = useRef(0);
+  const nextAt = useRef(0);
+  useEffect(() => {
+    const now = performance.now();
+    if (started.current) nextAt.current = now + Math.min(MAX_PAUSE_MS, now - started.current);
+    started.current = 0;
+  }, [held]);
+  useEffect(() => {
+    if (Object.is(held, value) || timer.current) return;
+    const take = () => {
+      timer.current = null;
+      started.current = performance.now();
+      setHeld(() => latest.current);
+    };
+    const wait = nextAt.current - performance.now();
+    if (wait <= 0) take();
+    else timer.current = setTimeout(take, wait);
+  }, [value, held]);
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = null;
+    },
+    [],
+  );
+  return held;
 }
 
 /** Element height, kept up to date with a ResizeObserver. */
