@@ -157,7 +157,7 @@ function figuresExtent(design: Design, centre: CentreFigure[], outerExtent: numb
  * circle the centre figures are drawn in has radius 1). `sizeMm` is this square's width.
  */
 export function extentOf(design: Design): number {
-  const outer = buildBands(design.bands, 1, { ink: '#000', paper: '#fff', filled: false });
+  const outer = buildBands(design.bands, 1, { ink: '#000', paper: '#fff', filled: false, measure: true });
   return figuresExtent(design, centreOf(design).filter((f) => f.visible), outer.extent);
 }
 

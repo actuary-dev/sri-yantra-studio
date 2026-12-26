@@ -1,5 +1,5 @@
 /**
- * Lazily built thumbnail scenes: built one at a time in idle callbacks so the
+ * Lazily built thumbnail scenes: built a few at a time in idle callbacks so the
  * first paint of the gallery is quick, and cached by key.
  */
 import { useSyncExternalStore } from 'react';
@@ -14,28 +14,33 @@ const queued = new Set<string>();
 const listeners = new Set<() => void>();
 let scheduled = false;
 
-type IdleWin = Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number };
+interface Idle {
+  timeRemaining(): number;
+}
+type IdleWin = Window & { requestIdleCallback?: (cb: (idle: Idle) => void, opts?: { timeout: number }) => number };
 
 function scheduleWork() {
   if (scheduled) return;
   scheduled = true;
   const w = window as IdleWin;
-  const run = () => {
+  const run = (idle?: Idle) => {
     scheduled = false;
-    const job = queue.shift();
-    if (!job) return;
-    queued.delete(job.key);
-    try {
-      cache.set(job.key, buildScene(job.make()));
-    } catch (e) {
-      console.warn('Thumbnail failed', job.key, e);
-      cache.set(job.key, 'error');
-    }
+    if (!queue.length) return;
+    do {
+      const job = queue.shift()!;
+      queued.delete(job.key);
+      try {
+        cache.set(job.key, buildScene(job.make()));
+      } catch (e) {
+        console.warn('Thumbnail failed', job.key, e);
+        cache.set(job.key, 'error');
+      }
+    } while (queue.length && (idle?.timeRemaining() ?? 0) > 8);
     listeners.forEach((l) => l());
     if (queue.length) scheduleWork();
   };
   if (w.requestIdleCallback) w.requestIdleCallback(run, { timeout: 400 });
-  else setTimeout(run, 16);
+  else setTimeout(() => run(), 16);
 }
 
 function subscribe(l: () => void) {

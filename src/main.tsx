@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { App } from './ui/App';
 import { DESIGNS_KEY, studio } from './ui/store';
 import { ensureShaper } from './ui/runtime';
+import { followHistory } from './ui/history';
 import { FONT_FILES } from './text';
 import './ui/styles.css';
 
@@ -32,6 +33,7 @@ function declareFonts() {
 }
 
 declareFonts();
+followHistory();
 
 // start loading HarfBuzz + fonts right away; the canvas uses native text until it is ready
 void ensureShaper();

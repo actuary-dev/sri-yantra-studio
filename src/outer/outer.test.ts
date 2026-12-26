@@ -516,3 +516,32 @@ describe('robustness', () => {
     expect(buildBands([], 1, ctx)).toEqual({ prims: [], anchors: [], extent: 1 });
   });
 });
+
+describe('quick ways to build a lotus', () => {
+  it('measures the same reach as the drawing has, without drawing the petals', () => {
+    for (const shape of SHAPES)
+      for (const rows of [1, 2] as const) {
+        const bands: Band[] = [lotusBand('a', 8, { shape, rows }), beadBand('b', 12), lotusBand('c', 16, { shape, rows, gap: 0.02 }), bhupuraBand('d')];
+        const quick = buildBands(bands, 1, { ...ctx, measure: true });
+        expect(quick.extent).toBe(buildBands(bands, 1, ctx).extent);
+        expect(quick.prims.some((p) => p.role?.startsWith('petal'))).toBe(false);
+      }
+  });
+
+  it('hides every back petal exactly where the front petals beside it cover it', () => {
+    for (const shape of SHAPES)
+      for (const n of [2, 5, 8]) {
+        const res = buildBands([lotusBand('l', n, { shape, rows: 2 })], 1, ctx);
+        const fronts = Array.from({ length: n }, (_, i) => makePoly(poly(paths(res.prims, new RegExp(`^petal:${i}$`))[0])));
+        for (let i = 0; i < n; i++) {
+          const back = paths(res.prims, new RegExp(`^petal-back:${i}$`));
+          expect(back.length, `${shape} ${n}`).toBeGreaterThan(0);
+          for (const p of back) {
+            const pts = poly(p);
+            const mid = pts[Math.floor(pts.length / 2)];
+            expect(fronts.some((f) => inPoly(mid, f)), `${shape} ${n} ${i}`).toBe(false);
+          }
+        }
+      }
+  });
+});

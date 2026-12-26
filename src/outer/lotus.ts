@@ -36,7 +36,7 @@ export const normDeg = (a: number) => {
 
 const INSET_SCALES = [0.8, 0.62, 0.46];
 
-export function buildLotus(b: LotusBand, r: number, ctx: { ink: string; paper: string; filled: boolean }): LotusOut {
+export function buildLotus(b: LotusBand, r: number, ctx: { ink: string; paper: string; filled: boolean; measure?: boolean }): LotusOut {
   const layer = `band:${b.id}`;
   const n = clamp(Math.round(fin(b.petals, 8)), 2, 1000);
   const height = Math.max(1e-4, fin(b.height, 0.2));
@@ -97,6 +97,7 @@ export function buildLotus(b: LotusBand, r: number, ctx: { ink: string; paper: s
     for (const p of flattenSegs(segs, 24)) maxRad = Math.max(maxRad, Math.hypot(p.x, p.y));
   };
   track(prof.outline);
+  if (ctx.measure) return { fills: [], cover: null, strokes: [], anchors: [], maxRad };
 
   const axes: number[] = [];
   for (let i = 0; i < n; i++) axes.push(theta0 + i * step);
@@ -119,26 +120,23 @@ export function buildLotus(b: LotusBand, r: number, ctx: { ink: string; paper: s
   // Local polygon of a front petal used for hiding: outline closed well below the base circle.
   const localPoly = flattenSegs(prof.outline, 48);
   localPoly.push(pt(0.8 * prof.bx, 0.8 * prof.by), pt(0.8 * prof.bx, -0.8 * prof.by));
-  const frontPoly = (i: number): Poly => {
-    const f = rotator(axes[i]);
-    return makePoly(localPoly.map(f));
-  };
+  const frontPoly = (deg: number): Poly => makePoly(localPoly.map(rotator(deg)));
 
   if (rows === 2) {
-    const polys: Poly[] = [];
-    for (let i = 0; i < n; i++) polys.push(frontPoly(i));
+    // every back petal is hidden in the same way by the two front petals beside it:
+    // work out one, lying along the x axis, and turn the result into each place
+    const pair = [frontPoly(-step / 2), frontPoly(step / 2)];
+    const items: { segs: Seg[]; closed: boolean; role(i: number): string }[] = [{ segs: prof.outline, closed: false, role: (i) => `petal-back:${i}` }];
+    insetSegs.forEach((s, j) => items.push({ segs: s, closed: true, role: (i) => `inset-back:${i}:${j}` }));
+    if (b.vein) items.push({ segs: [veinSeg], closed: false, role: (i) => `vein-back:${i}` });
+    const clipped = items.map((it) => {
+      const res = clipRuns(it.segs, pair, it.closed);
+      return { role: it.role, full: res.full, runs: res.full ? [it.segs] : res.runs };
+    });
     for (let i = 0; i < n; i++) {
       const deg = axes[i] + step / 2;
-      const pair = [polys[i], polys[(i + 1) % n]];
-      const items: { segs: Seg[]; closed: boolean; role: string }[] = [{ segs: prof.outline, closed: false, role: `petal-back:${i}` }];
-      insetSegs.forEach((s, j) => items.push({ segs: s, closed: true, role: `inset-back:${i}:${j}` }));
-      if (b.vein) items.push({ segs: [veinSeg], closed: false, role: `vein-back:${i}` });
-      for (const it of items) {
-        const g = place(it.segs, deg);
-        const res = clipRuns(g, pair, it.closed);
-        if (res.full) strokes.push({ kind: 'path', layer, role: it.role, d: segsToCmds(g, true), paint: stroke });
-        else res.runs.forEach((run) => strokes.push({ kind: 'path', layer, role: it.role, d: segsToCmds(run, false), paint: stroke }));
-      }
+      for (const c of clipped)
+        for (const run of c.runs) strokes.push({ kind: 'path', layer, role: c.role(i), d: segsToCmds(place(run, deg), c.full), paint: stroke });
     }
   }
   for (let i = 0; i < n; i++) {

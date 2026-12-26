@@ -191,7 +191,7 @@ export function createDesign(p: Partial<Design> = {}): Design {
 }
 
 export type PresetCategory = 'forms' | 'triangles' | 'mahavidya' | 'chakras' | 'numbers' | 'sri';
-export const PRESET_CATEGORIES: PresetCategory[] = ['forms', 'triangles', 'mahavidya', 'chakras', 'numbers', 'sri'];
+export const PRESET_CATEGORIES: PresetCategory[] = ['sri', 'forms', 'triangles', 'mahavidya', 'chakras', 'numbers'];
 
 export interface Preset {
   id: string;
